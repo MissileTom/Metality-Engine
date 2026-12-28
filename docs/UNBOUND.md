@@ -1,0 +1,78 @@
+# Complementary Unbound on Apple Silicon
+
+**Target** — Launch Minecraft Java 26.4.1 from Modrinth and see the same world, light, shadows, water and sky as the pinned Iris setup. Use native Metal on the Mac. Joining a server must be optional. A visibly wrong frame blocks release even if every shader compiles.
+
+**Status** — Planning only. The fork starts at [upstream d90e19d](https://github.com/xushiexpresso15/Metality-Engine/commit/d90e19de4c076ed0127b7de63bd256b55c1c5dde). Its [build settings](../gradle.properties) still target 26.3. No 26.4.1 port or visual pass is claimed here.
+
+| Start here | Use it for |
+| --- | --- |
+| [Engineering sequence](PORT.md) | Reproducible baseline, port, compiler fix, runtime, debugging and tests |
+| [Visual acceptance](PARITY.md) | Scene recipes, image and motion comparison, release blockers and evidence form |
+| [Delivery and optimisation](DELIVERY.md) | Modrinth, device selection, performance, Neo, rollback and optional server experiments |
+
+## Scope and decisions
+
+One pack, one patched version, one set of settings. The original Iris render is the authority. Use Finn's compiler work, scenes and effect coverage as engineering references. Do not stack two lighting pipelines, reproduce a different artistic preset, or substitute a built-in shader when a pass fails. Support for unrelated packs, a replacement launcher, a Windows renderer and a server rewrite are outside this project.
+
+| ID | Requirement | Proof required |
+| --- | --- | --- |
+| R01 | Fabric 26.4.1 and Java 25, Apple Silicon, native Metal | P1 launch log, device and Metal capture |
+| R02 | Load the exact locally patched Unbound pack and persisted settings | P0 hashes and P3 resolved options match |
+| R03 | Reproduce Finn's Boolean failure and handle real input values | P2 compiler and gameplay state tests |
+| R04 | Every required stage executes with correct inputs and outputs | P3 pass manifest and P4 frame captures |
+| R05 | Full visual equivalence including motion and lighting in every dimension | V01–V12 and explicit review |
+| R06 | Retain the Mac's actual client features and default distances | P5 mod isolation and V11 |
+| R07 | Normal Modrinth launch, simple install and reversibility | D1 clean import, upgrade and rollback |
+| R08 | No Distant Horizons, no PC changes, no mandatory custom server or launcher | D1 package inspection and offline test |
+| R09 | Auto device choice, manual override, safe unknown-device default | D2 selection tests |
+| R10 | M3 Pro first, then Neo with measured limits and repeatable performance | D3 matched runs and real hardware evidence |
+| R11 | Play the existing world on native 26.4.1 Pumpkin over Tailscale | P5 authenticated session and V12 |
+| R12 | Evaluate Pure Metal improvements after correctness | D3 isolated A/B results |
+| R13 | Optional server cache and Quadro work only after local success | D4 go/no-go evidence |
+| R14 | No invisible failures, lost settings, leaked data or unsafe updates | P3 diagnostics, V10 failures and D1 release checks |
+
+## Reference inputs
+
+Use dedicated clones of the test profile. Keep the working profile, its existing Finn selection, the old Iris instance and the gaming PC untouched. The test profile had Finn Metal selected at inspection. **Select the patched pack explicitly in the Iris reference clone** and prove it actually ran before recording any images.
+
+| Input | Baseline to reproduce |
+| --- | --- |
+| Game | Java Edition 26.4.1, protocol 779, Fabric Loader 0.20.1, Fabric API 0.170.1+26.4.1, ARM64 JDK 25 |
+| Reference renderer | Iris 1.12.5+mc26.4.1 and Sodium 0.9.4+mc26.4 |
+| Shader source | [Complementary Unbound r5.10.1](https://modrinth.com/shader/complementary-unbound/version/6R8q1g3h) with Euphoria Patcher 1.11.8 for r5.10.1 |
+| Shader selection | `ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8`, including its adjacent options file |
+| Client settings | Render 12 chunks, simulation 12, entity distance scale 1.0, gamma 0.5, FOV option 1.0, mipmaps 4. Record actual resolution, display scale and all remaining video options for each capture. |
+| Other client mods to verify | Skyboxify 3.6.2, Particle Rain 4.0.5, FullBright 1.0.0, YACL 3.9.12 and the exact enabled resource packs. Record toggle states. |
+| Older reference | Unbound r5.9.3 + Euphoria 1.10.5 used the same four visual overrides. Keep that install as a historical comparison only. |
+
+### Local identity check
+
+SHA-256 fingerprints from the inspected installation. Keep executable files, packs, worlds, profiles and player data outside Git. Resolve any mismatch by comparing file manifests and versions before accepting a replacement baseline.
+
+```text
+1e0f191d15966f70f5369217a61230b2d6b13975921503ff6dd1cd9f7d2759c4  Unbound archive
+5915364b03cd92b891e71ecf85c74cdab5b93a4d8794729841ed2c3a7313338c  Euphoria patcher JAR
+7eb1e13fa694cc573ce5df5259ed1490606353fbf3e866d4dec5cbfe5e093b8b  patched folder manifest (1024 files)
+```
+
+For the folder hash, skip every hidden path component. Sort regular files by relative POSIX path in Unicode code point order. For each, append its lowercase SHA-256 hex digest, two ASCII spaces, relative path and LF. Hash the concatenated UTF-8 bytes. A timestamp in an options file can change, so compare parsed key/value pairs separately. The two version markers below belong to the patcher.
+
+```properties
+AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE=true
+AAB_FOR_EUPHORIA_PATCHES_VERSION_1_11_8=true
+AURORA_PATTERN_WARP=1
+MOON_GLARE_AMOUNT=14
+SUN_MOON_HORIZON=false
+SUN_MOON_STYLE_DEFINE=2
+```
+
+- [ ] Capture a machine-readable inventory for both profiles with versions, digests, effective defaults, overrides, device and game settings. Exclude personal paths and identifiers.
+- [ ] Confirm the four visual options survive import, relaunch and reload. Verify the final preprocessed branches as well as the saved values.
+- [ ] Preserve the original defaults for unspecified keys. In particular, do not copy a reflection downgrade or EXTREME preset from another experiment.
+- [ ] Attach a passing evidence record for every R ID before claiming support. R12 and R13 permit a documented decision to skip an optimisation. They never permit a missing local rendering feature.
+
+## Order of work
+
+Start with P0 and reproduce the small compiler regression independently of the game port. Finish P1–P5 on M3 Pro and close every visual check before comparative FPS work. Re-run the same checks after each optimisation. Package for Modrinth, validate on a real Neo and treat remote caching as a separate opt-in experiment.
+
+A checklist item stays open if it was skipped, has only a compilation result, or lacks a reproducible observation. Keep private captures outside this public repository. Link only sanitised results or an evidence identifier.

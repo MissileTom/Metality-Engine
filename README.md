@@ -2,6 +2,11 @@
 
 # Metality Engine
 
+> **Fork roadmap · Minecraft 26.4.1 on Apple Silicon**
+> [Requirements and exact Unbound settings](docs/UNBOUND.md) · [Port checklist](docs/PORT.md) · [Visual tests](docs/PARITY.md) · [Modrinth and device plan](docs/DELIVERY.md)
+>
+> This fork targets Complementary Unbound r5.10.1 with Euphoria Patches 1.11.8. The port is planned. The installation instructions below describe the upstream 26.3 build.
+
 A native Apple Silicon (Metal) rendering and shader engine for **Minecraft 26.3 (Fabric)** on macOS.
 
 Built for smooth high-FPS gameplay, lower heat, built-in Connected Glass, and modern shader packs.
