@@ -640,16 +640,10 @@ public final class Mc263ShaderRuntime {
             return;
         }
         MetalDeviceBackend backend = backendOpt.get();
-        Map<String, String> nonDefaults = new java.util.LinkedHashMap<>();
-        for (ShaderPackOption opt : engine.shaders().activePackOptions()) {
-            if (!opt.currentValue().equals(opt.defaultValue())) {
-                nonDefaults.put(opt.name(), opt.currentValue());
-            }
-        }
-        MetalitySettingsConfig.savePackOverrides(
+        MetalitySettingsConfig.savePackOptions(
                 backend.gameDir(),
                 packKeyFor(backend.gameDir(), packPathOpt.get()),
-                nonDefaults
+                engine.shaders().activePackOptions()
         );
     }
 

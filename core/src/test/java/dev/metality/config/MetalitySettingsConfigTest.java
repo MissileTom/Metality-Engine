@@ -1,6 +1,7 @@
 package dev.metality.config;
 
 import dev.metality.api.shader.ShaderPackFormat;
+import dev.metality.api.shader.ShaderPackOption;
 import dev.metality.config.MetalitySettingsConfig.TelemetryHudMode;
 import dev.metality.shader.ShaderPackScanner;
 import java.io.IOException;
@@ -46,6 +47,26 @@ class MetalitySettingsConfigTest {
         Files.writeString(sidecar, settings.replace("1_11_8", "1_10_5"));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> MetalitySettingsConfig.loadPackOverrides(game, pack));
+    }
+
+    /** The settings file copied from Iris says 14. Choosing the pack's own default of 10 has to outlive a restart. */
+    @Test
+    void returningAnImportedOptionToItsDefaultSurvivesARestart(@TempDir Path game) throws IOException {
+        String pack = "ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8";
+        Files.createDirectories(game.resolve("shaderpacks").resolve(pack));
+        Files.writeString(game.resolve("shaderpacks").resolve(pack + ".txt"), """
+                AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE=true
+                AAB_FOR_EUPHORIA_PATCHES_VERSION_1_11_8=true
+                MOON_GLARE_AMOUNT=14
+                """);
+        MetalitySettingsConfig.savePackOptions(game, pack, List.of(
+                new ShaderPackOption("MOON_GLARE_AMOUNT", "10", "10", List.of(), false, null),
+                new ShaderPackOption("AURORA_PATTERN_WARP", "1", "0", List.of(), false, null),
+                new ShaderPackOption("CLOUD_QUALITY", "2", "2", List.of(), false, null)));
+        var reloaded = MetalitySettingsConfig.loadPackOverrides(game, pack);
+        assertEquals("10", reloaded.get("MOON_GLARE_AMOUNT"));
+        assertEquals("1", reloaded.get("AURORA_PATTERN_WARP"));
+        assertFalse(reloaded.containsKey("CLOUD_QUALITY"));
     }
 
     @Test
