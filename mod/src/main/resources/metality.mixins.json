@@ -23,6 +23,7 @@
     "RenderSectionRegionMixin",
     "BlockModelLighterMixin",
     "IndigoCornerLightMixin",
+    "IndigoInsetFaceMixin",
     "FluidRendererMixin",
     "ModelBlockRendererMixin",
     "SpriteContentsAccessor",
