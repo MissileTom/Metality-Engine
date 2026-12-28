@@ -1,4 +1,7 @@
 {
+  "metality.setup.title": "Shader pack not found",
+  "metality.setup.pack_missing": "Metality could not find the shader pack \"%s\". The game still works, but it will look like plain Minecraft.\n\nQuit, make sure the pack is in this profile's shaderpacks folder, then start again. If this is the first launch, check your internet connection and install the modpack again.",
+  "metality.setup.settings_missing": "The shader pack \"%s\" is installed, but its settings file is missing or is from another version. The game still works, but it will look like plain Minecraft.\n\nQuit, copy the .txt file with the same name into the shaderpacks folder, then start again.",
   "metality.keybinds.category": "Metality Engine & Shaders",
   "metality.key.shaderpacks": "Open Shader Packs",
   "metality.key.toggle_shaders": "Toggle Shaders",

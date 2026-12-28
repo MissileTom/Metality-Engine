@@ -1,4 +1,7 @@
 {
+  "metality.setup.title": "找不到光影包",
+  "metality.setup.pack_missing": "Metality 找不到光影包“%s”。游戏仍可进行，但画面会是原版外观。\n\n请先退出游戏，确认光影包位于此配置的 shaderpacks 文件夹，然后重新启动。若是首次启动，请检查网络连接并重新安装整合包。",
+  "metality.setup.settings_missing": "光影包“%s”已安装，但缺少设置文件或版本不符。游戏仍可进行，但画面会是原版外观。\n\n请先退出游戏，将同名的 .txt 文件复制到 shaderpacks 文件夹，然后重新启动。",
   "metality.keybinds.category": "Metality 光影与引擎",
   "metality.key.shaderpacks": "打开光影包设置",
   "metality.key.toggle_shaders": "开关实时光影",
