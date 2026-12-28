@@ -58,7 +58,22 @@ public final class BuildModrinthPack {
             put(zip, "modrinth.index.json", index(version, minecraft, gradle.getProperty("loader_version"), pinned).getBytes(StandardCharsets.UTF_8));
             for (var entry : entries.entrySet()) put(zip, entry.getKey(), entry.getValue());
         }
-        System.out.println(hash("SHA-256", Files.readAllBytes(output)) + "  " + output.getFileName());
+        String commit = git("rev-parse", "HEAD") + (git("status", "--porcelain").isEmpty() ? "" : " plus uncommitted changes");
+        String record = "commit  " + commit + "\n"
+                + hash("SHA-256", Files.readAllBytes(jar)) + "  " + expected + "\n"
+                + hash("SHA-256", Files.readAllBytes(output)) + "  " + output.getFileName() + "\n";
+        Files.writeString(Path.of(output + ".sha256.txt"), record);
+        System.out.print(record);
+    }
+
+    /** Kept beside the pack instead of inside it, so rebuilding the same files always gives the same pack. */
+    static String git(String... args) throws Exception {
+        List<String> command = new ArrayList<>(List.of("git"));
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command).directory(ROOT.toFile()).redirectErrorStream(true).start();
+        String text = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        if (process.waitFor() != 0) throw new IOException("git failed: " + text);
+        return text;
     }
 
     /** Installs a pack the way the format specifies, refusing anything whose size or hash differs. */

@@ -1,4 +1,10 @@
 {
+  "metality.check.settle": "Metality 檢查：準備中，請關閉選單並留在遊戲中。%s 秒",
+  "metality.check.still": "Metality 檢查 1/3：請站著不動。%s 秒",
+  "metality.check.looking": "Metality 檢查 2/3：留在原地，慢慢環顧四周。%s 秒",
+  "metality.check.moving": "Metality 檢查 3/3：請四處走動或飛行。%s 秒",
+  "metality.check.done": "Metality 檢查完成。請傳送此設定檔資料夾中的 %s。",
+  "metality.check.failed": "Metality 檢查完成，但無法儲存 %s。",
   "metality.setup.title": "找不到光影包",
   "metality.setup.pack_missing": "Metality 找不到光影包「%s」。遊戲仍可進行，但畫面會是原版外觀。\n\n請先離開遊戲，確認光影包位於此設定檔的 shaderpacks 資料夾，然後重新啟動。若是首次啟動，請檢查網路連線並重新安裝整合包。",
   "metality.setup.settings_missing": "光影包「%s」已安裝，但缺少設定檔或版本不符。遊戲仍可進行，但畫面會是原版外觀。\n\n請先離開遊戲，將同名的 .txt 檔案複製到 shaderpacks 資料夾，然後重新啟動。",
