@@ -1,6 +1,6 @@
 package dev.metality.mc263.renderpearl;
 
-import com.mojang.renderpearl.backend.api.SpvModule;
+import com.mojang.renderpearl.api.pipeline.SpvModule;
 import dev.metality.nativebridge.MetalityFFM;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

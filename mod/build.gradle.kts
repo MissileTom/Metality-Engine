@@ -1,5 +1,5 @@
 plugins {
-    id("net.fabricmc.fabric-loom") version "1.17.5"
+    id("net.fabricmc.fabric-loom") version "1.20.2"
     `java-library`
 }
 
@@ -34,8 +34,10 @@ dependencies {
 
 tasks.processResources {
     inputs.property("version", project.version)
+    inputs.property("minecraftVersion", minecraftVersion)
+    inputs.property("loaderVersion", loaderVersion)
     filesMatching("fabric.mod.json") {
-        expand("version" to project.version)
+        expand("version" to project.version, "minecraftVersion" to minecraftVersion, "loaderVersion" to loaderVersion)
     }
 }
 

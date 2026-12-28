@@ -39,6 +39,7 @@ public final class MetalityFFM {
     public static final int FORMAT_RGBA16_SINT   = 15;
     public static final int FORMAT_RGBA8_SNORM   = 16;
     public static final int FORMAT_RG8_UNORM     = 17;
+    public static final int FORMAT_RGBA32_UINT  = 18;
 
     // Legacy Iris Native Pipeline Stages & Sampler Kinds
     public static final int IRIS_STAGE_SHADOW    = 0;
@@ -1105,7 +1106,9 @@ public final class MetalityFFM {
     public MemorySegment createContext(Path psoCacheDir, boolean enableEdr) {
         try (Arena temp = Arena.ofConfined()) {
             MemorySegment cfg = temp.allocate(CONFIG_LAYOUT);
-            MemorySegment dirUtf8 = temp.allocateFrom(psoCacheDir.toAbsolutePath().toString(), StandardCharsets.UTF_8);
+            // The native context creates an MTLBinaryArchive only for a nonempty path.
+            MemorySegment dirUtf8 = psoCacheDir == null ? MemorySegment.NULL
+                    : temp.allocateFrom(psoCacheDir.toAbsolutePath().toString(), StandardCharsets.UTF_8);
             cfg.set(ValueLayout.ADDRESS, 0, dirUtf8);
             cfg.set(ValueLayout.JAVA_INT, 8, 3);
             cfg.set(ValueLayout.JAVA_BYTE, 12, (byte) 0);
@@ -1328,6 +1331,8 @@ public final class MetalityFFM {
                 throw new IllegalStateException("MSL compilation failed [" + label + "]: " + errBuf.getString(0, StandardCharsets.UTF_8));
             }
             return lib;
+        } catch (IllegalStateException compilationFailure) {
+            throw compilationFailure;
         } catch (Throwable t) {
             throw new RuntimeException("Failed in metality_compile_msl_library", t);
         }

@@ -30,6 +30,7 @@ uint64_t bytes_per_pixel(MetalityPixelFormat fmt) {
             return 8;
         case METALITY_FORMAT_R32_SINT:
             return 4;
+        case METALITY_FORMAT_RGBA32_UINT:
         case METALITY_FORMAT_RGBA32_FLOAT:
             return 16;
     }

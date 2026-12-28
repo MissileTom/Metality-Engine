@@ -397,9 +397,9 @@ public final class MetalityShaderPackSettingsScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void extractBackground(GuiGraphicsExtractor g) {
         if (this.minecraft.level == null) {
-            this.extractPanorama(g, partialTick);
+            this.extractPanorama(g);
             g.fill(0, 0, this.width, this.height, MetalityUiTheme.BG_SCRIM_MENU);
         } else {
             g.fill(0, 0, this.width, this.height,
@@ -409,7 +409,9 @@ public final class MetalityShaderPackSettingsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
         computeGeometry();
         positionSearchBox();
 
@@ -558,7 +560,7 @@ public final class MetalityShaderPackSettingsScreen extends Screen {
                 btnApplyDoneRect[0], btnApplyDoneRect[1], btnApplyDoneRect[2], btnApplyDoneRect[3],
                 hit(btnApplyDoneRect, mouseX, mouseY), true, true);
 
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+        super.extractRenderState(g);
     }
 
     private OptionRow renderOptionList(GuiGraphicsExtractor g, int mouseX, int mouseY) {

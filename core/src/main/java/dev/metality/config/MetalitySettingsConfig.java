@@ -162,12 +162,28 @@ public final class MetalitySettingsConfig {
         if (gameDir == null || packKey == null || packKey.isBlank()) {
             return Map.of();
         }
+        Map<String, String> out = new LinkedHashMap<>();
+        if ("ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8".equals(packKey)) {
+            Path sidecar = gameDir.resolve("shaderpacks").resolve(packKey + ".txt");
+            Properties iris = new Properties();
+            try (InputStream input = Files.newInputStream(sidecar, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                iris.load(input);
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Copy the matching Iris settings file alongside " + packKey, e);
+            }
+            if (!"true".equals(iris.getProperty("AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE"))
+                    || !"true".equals(iris.getProperty("AAB_FOR_EUPHORIA_PATCHES_VERSION_1_11_8"))) {
+                throw new IllegalArgumentException("Expected Euphoria Patches 1.11.8 settings for " + packKey);
+            }
+            for (String key : iris.stringPropertyNames()) {
+                out.put(key, iris.getProperty(key).trim());
+            }
+        }
         Path file = packOverridesFile(gameDir, packKey);
         if (!Files.isRegularFile(file)) {
-            return Map.of();
+            return out;
         }
         Properties props = new Properties();
-        Map<String, String> out = new LinkedHashMap<>();
         try (InputStream in = Files.newInputStream(file)) {
             props.load(in);
             for (String key : props.stringPropertyNames()) {

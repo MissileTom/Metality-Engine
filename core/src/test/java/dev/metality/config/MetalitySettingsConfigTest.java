@@ -22,6 +22,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MetalitySettingsConfigTest {
 
     @Test
+    void patchedPackUsesAdjacentIrisSettingsWithoutChangingThem(@TempDir Path game) throws IOException {
+        String pack = "ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8";
+        Path dir = Files.createDirectories(game.resolve("shaderpacks").resolve(pack));
+        Path sidecar = dir.resolveSibling(pack + ".txt");
+        String settings = """
+                AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE=true
+                AAB_FOR_EUPHORIA_PATCHES_VERSION_1_11_8=true
+                AURORA_PATTERN_WARP=1
+                MOON_GLARE_AMOUNT=14
+                SUN_MOON_HORIZON=false
+                SUN_MOON_STYLE_DEFINE=2
+                """;
+        Files.writeString(sidecar, settings);
+        var fromIris = MetalitySettingsConfig.loadPackOverrides(game, pack);
+        assertEquals(6, fromIris.size());
+        assertEquals("false", fromIris.get("SUN_MOON_HORIZON"));
+        MetalitySettingsConfig.savePackOverrides(game, pack, Map.of("MOON_GLARE_AMOUNT", "12"));
+        var edited = MetalitySettingsConfig.loadPackOverrides(game, pack);
+        assertEquals("12", edited.get("MOON_GLARE_AMOUNT"));
+        assertEquals("2", edited.get("SUN_MOON_STYLE_DEFINE"));
+        assertEquals(settings, Files.readString(sidecar));
+        Files.writeString(sidecar, settings.replace("1_11_8", "1_10_5"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> MetalitySettingsConfig.loadPackOverrides(game, pack));
+    }
+
+    @Test
     void configSaveAndLoadRoundtrip(@TempDir Path tempDir) {
         MetalitySettingsConfig cfg = MetalitySettingsConfig.load(tempDir);
         cfg.setShadersEnabled(false);

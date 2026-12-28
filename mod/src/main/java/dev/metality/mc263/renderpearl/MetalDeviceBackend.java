@@ -1,5 +1,7 @@
 package dev.metality.mc263.renderpearl;
 
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.GpuQueryPool;
@@ -67,7 +69,9 @@ public final class MetalDeviceBackend implements GpuDeviceBackend {
         try {
             this.gameDir = gameDir;
             this.settingsConfig = MetalitySettingsConfig.load(gameDir);
-            this.metalDevice = new MetalGpuDevice(gameDir, this.settingsConfig.resolveEffectiveEdr());
+            // Serializing the game's dynamic pipelines has crashed inside Metal's
+            // archive writer. Keep translation reuse in memory across world changes.
+            this.metalDevice = new MetalGpuDevice(gameDir, this.settingsConfig.resolveEffectiveEdr(), false);
             this.metalDevice.registerGlslTranspilerSpi(new LwjglShadercSpvcTranspiler(this.metalDevice));
             this.publicEngine = new DefaultMetalityEngine(this.metalDevice);
             this.encoderBackend = new MetalCommandEncoderBackend(this);
@@ -85,9 +89,10 @@ public final class MetalDeviceBackend implements GpuDeviceBackend {
                     caps.recommendedMaxWorkingSetBytes(),
                     4096,
                     8,
-                    4096
+                    4 * 1024 * 1024 // 64 MiB of 16-byte terrain texels for SectionRenderDispatcher
             );
             DeviceFeatures features = new DeviceFeatures(
+                    false, // DXGI surfaces are Windows-only
                     true,
                     false,
                     true,
@@ -259,7 +264,7 @@ public final class MetalDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
-    public GpuSurfaceBackend createSurface(long windowHandle, BooleanSupplier isVsync) {
+    public GpuSurfaceBackend createSurface(long windowHandle, BooleanSupplier isVsync, boolean dxgi) {
         return new MetalSurfaceBackend(this, windowHandle, isVsync);
     }
 
@@ -358,7 +363,7 @@ public final class MetalDeviceBackend implements GpuDeviceBackend {
     }
 
     @Override
-    public BackendRenderPipeline.Pending compilePipeline(BackendRenderPipeline.CreateInfo info) {
+    public BackendRenderPipeline.Pending compilePipeline(CompiledRenderPipeline.CreateInfo info) {
         return MetalRenderPipeline.beginCompile(metalDevice, info);
     }
 

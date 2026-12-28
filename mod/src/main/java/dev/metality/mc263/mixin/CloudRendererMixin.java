@@ -1,7 +1,7 @@
 package dev.metality.mc263.mixin;
 
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.mc263.shader.Mc263ShaderRuntime;
 import net.minecraft.client.CloudStatus;
@@ -29,7 +29,7 @@ public abstract class CloudRendererMixin {
     }
 
     @Inject(
-            method = "render(Lcom/mojang/renderpearl/api/commands/RenderPass;Lcom/mojang/renderpearl/api/pipeline/RenderPipeline;)V",
+            method = "render(Lcom/mojang/renderpearl/api/commands/RenderPass;Lcom/mojang/blaze3d/pipeline/RenderPipeline;)V",
             at = @At("HEAD"),
             cancellable = true
     )

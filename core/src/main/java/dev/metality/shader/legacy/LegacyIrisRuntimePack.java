@@ -57,6 +57,21 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
     private final int relaxedFp16DecorationsTotal;
     private final List<String> passCompileErrors;
     private final int waterBlockId;
+    private final int aquaticPlantId;
+
+    // A plant occupies the voxel, but its fluid surface belongs to a separate draw.
+    // Only specialize packs that group aquatic plants under a shared material.
+    static int sharedAquaticId(java.util.Map<String, Integer> ids) {
+        if (ids == null) return 0;
+        int id = ids.getOrDefault("seagrass", 0);
+        if (id <= 0 || id > 0xffff) return 0;
+        for (String key : java.util.List.of("tall_seagrass", "kelp", "kelp_plant")) {
+            if (ids.getOrDefault(key, id) != id) return 0;
+        }
+        return id;
+    }
+
+    public int aquaticPlantId() { return aquaticPlantId; }
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public LegacyIrisRuntimePack(
@@ -130,6 +145,7 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
             if (v != null && v > 0) wId = v;
         }
         this.waterBlockId = wId;
+        this.aquaticPlantId = sharedAquaticId(config == null ? null : config.blockIdMap());
     }
 
     public boolean isReady() {

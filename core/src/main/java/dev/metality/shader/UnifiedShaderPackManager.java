@@ -39,6 +39,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     private volatile List<ShaderPackOption> activeOptions = List.of();
     private volatile List<ShaderPackProfile> activeProfiles = List.of();
 
+    private int legacyDimension;
     private Path lastPackPath;
     private int lastWidth;
     private int lastHeight;
@@ -69,18 +70,34 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
             float internalScale,
             Map<String, String> optionOverrides
     ) {
+        Map<String, String> requested = optionOverrides == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(optionOverrides);
+        ActivePackInfo loaded = loadCandidate(packRootOrZip, screenWidth, screenHeight, internalScale, requested, legacyDimension);
         this.lastPackPath = packRootOrZip;
         this.lastWidth = screenWidth;
         this.lastHeight = screenHeight;
         this.lastScale = internalScale;
-        this.lastOverrides = optionOverrides != null ? new LinkedHashMap<>(optionOverrides) : new LinkedHashMap<>();
+        this.lastOverrides = requested;
+        return loaded;
+    }
 
+    /** Only publish the new dimension once all of its legacy programs have compiled. */
+    public synchronized void selectLegacyDimension(int dimension, int width, int height) {
+        if (activeLegacyPack == null || dimension == legacyDimension) return;
+        loadCandidate(lastPackPath, width, height, lastScale, lastOverrides, dimension);
+        legacyDimension = dimension;
+        lastWidth = width;
+        lastHeight = height;
+    }
+
+    private ActivePackInfo loadCandidate(Path packRootOrZip, int screenWidth, int screenHeight,
+                                         float internalScale, Map<String, String> requested, int dimension) {
         if (Files.exists(packRootOrZip.resolve("pack.ts"))) {
             ShaderPackCompatibility.verifyOrThrow(packRootOrZip, ShaderPackFormat.APERTURE_TS);
+            ActivePackInfo rawInfo = apertureManager.loadPack(
+                    packRootOrZip, screenWidth, screenHeight, internalScale, requested);
             closeActiveLegacyPack();
             this.activeLegacyInfo = null;
-            ActivePackInfo rawInfo = apertureManager.loadPack(
-                    packRootOrZip, screenWidth, screenHeight, internalScale, this.lastOverrides);
             this.activeOptions = apertureManager.activePackOptions();
             this.activeProfiles = apertureManager.activePackProfiles();
             this.activeFormat = ShaderPackFormat.APERTURE_TS;
@@ -90,11 +107,11 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
 
         if (ShaderPackArchive.looksLikeLegacyIrisPack(packRootOrZip)) {
             ShaderPackCompatibility.verifyOrThrow(packRootOrZip, ShaderPackFormat.LEGACY_IRIS_GLSL);
+            var loaded = LegacyIrisPackLoader.load(
+                    gpuDevice, packRootOrZip, screenWidth, screenHeight, internalScale, requested, dimension
+            );
             apertureManager.unloadPack();
             closeActiveLegacyPack();
-            var loaded = LegacyIrisPackLoader.load(
-                    gpuDevice, packRootOrZip, screenWidth, screenHeight, internalScale, this.lastOverrides
-            );
             this.activeLegacyInfo = loaded.info();
             this.activeLegacyPack = loaded.runtimePack();
             this.activeOptions = loaded.options();
@@ -185,9 +202,9 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unknown shader pack profile: " + profileName));
         Map<String, String> next = new LinkedHashMap<>(match.optionOverrides());
-        this.lastOverrides = next;
         if (activeFormat == ShaderPackFormat.APERTURE_TS) {
             ActivePackInfo updated = apertureManager.applyProfile(profileName);
+            this.lastOverrides = next;
             this.activeOptions = apertureManager.activePackOptions();
             return updated;
         }
@@ -199,9 +216,9 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
         if (lastPackPath == null) {
             throw new IllegalStateException("No active shader pack to reset options");
         }
-        this.lastOverrides = new LinkedHashMap<>();
         if (activeFormat == ShaderPackFormat.APERTURE_TS) {
             ActivePackInfo updated = apertureManager.resetOptions();
+            this.lastOverrides = new LinkedHashMap<>();
             this.activeOptions = apertureManager.activePackOptions();
             return updated;
         }
@@ -217,9 +234,9 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
         if (optionOverrides != null) {
             merged.putAll(optionOverrides);
         }
-        this.lastOverrides = merged;
         if (activeFormat == ShaderPackFormat.APERTURE_TS) {
             ActivePackInfo updated = apertureManager.updateOptions(optionOverrides);
+            this.lastOverrides = merged;
             this.activeOptions = apertureManager.activePackOptions();
             return updated;
         }

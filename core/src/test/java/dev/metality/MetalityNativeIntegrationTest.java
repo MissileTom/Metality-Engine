@@ -32,6 +32,19 @@ import static org.junit.jupiter.api.Assertions.*;
 public final class MetalityNativeIntegrationTest {
 
     @Test
+    void clientCanRunWithoutSerializingMetalArchives(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+        var ffm = new MetalityFFM(Path.of(System.getProperty("metality.native.dylib")));
+        try (var device = new MetalGpuDevice(ffm, null, false)) {
+            assertFalse(ffm.flushPipelineCache(device.nativeContext()));
+            assertTrue(device.capabilities().unifiedMemory());
+        }
+        var standalone = new MetalityFFM(Path.of(System.getProperty("metality.native.dylib")));
+        try (var device = new MetalGpuDevice(standalone, temp, false)) {
+            assertTrue(standalone.flushPipelineCache(device.nativeContext()));
+        }
+    }
+
+    @Test
     void testJava25PanamaFfmEngineApiAndRegistries() throws Exception {
         String dylibProp = System.getProperty("metality.native.dylib");
         assertNotNull(dylibProp, "metality.native.dylib system property must be set");

@@ -1,9 +1,12 @@
 package dev.metality.mc263;
 
+import dev.metality.spi.GlslSpirvTranspilerSpi;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.mojang.renderpearl.api.device.GpuDebugOptions;
 import dev.metality.api.shader.ShaderPackFormat;
@@ -38,6 +41,147 @@ public final class LegacyIrisMetalExecutionTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void failedLegacyReplacementKeepsWorkingPackAndReloadPath() throws Exception {
+        var backend = new MetalRenderPearlBackend(tempDir);
+        backend.loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        try {
+            var engine = device.publicEngine();
+            var service = engine.shaders();
+            var good = tempDir.resolve("working");
+            var broken = tempDir.resolve("broken");
+            for (var root : List.of(good, broken)) {
+                var shaders = Files.createDirectories(root.resolve("shaders"));
+                Files.writeString(shaders.resolve("gbuffers_basic.vsh"), "void main() { gl_Position = ftransform(); }");
+                Files.writeString(shaders.resolve("gbuffers_basic.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
+                Files.writeString(shaders.resolve("final.fsh"), root.equals(good)
+                        ? "void main() { gl_FragColor = vec4(1.0); }"
+                        : "void main() { gl_FragColor = missingSymbol; }");
+            }
+            var info = service.loadPack(good, 64, 64, 1f);
+            var working = engine.activeLegacyPack();
+            assertTrue(working.isReady());
+            var failure = assertThrows(IllegalStateException.class,
+                    () -> service.loadPack(broken, 128, 64, 1f, java.util.Map.of("DIAGNOSTIC", "1")));
+            assertTrue(failure.getMessage().contains("final"), failure.getMessage());
+            assertSame(working, engine.activeLegacyPack());
+            assertTrue(working.isReady());
+            assertEquals(info, service.activePackInfo().orElseThrow());
+            assertEquals(good, service.activePackPath().orElseThrow());
+            assertTrue(((dev.metality.shader.UnifiedShaderPackManager) service).currentOptionOverrides().isEmpty());
+            Files.copy(good.resolve("shaders/final.fsh"), broken.resolve("shaders/final.fsh"),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            for (String key : List.of("texture.noise", "texture.gbuffers.gaux4", "customTexture.epWatermark")) {
+                Files.writeString(broken.resolve("shaders/shaders.properties"), key + "=missing.png");
+                var missing = assertThrows(IllegalStateException.class,
+                        () -> service.loadPack(broken, 64, 64, 1f));
+                assertTrue(missing.getMessage().contains("missing.png"), missing.getMessage());
+                assertSame(working, engine.activeLegacyPack());
+                assertTrue(working.isReady());
+            }
+            assertEquals(info.packName(), service.reloadActivePack().packName());
+            var manager = engine.nativeShaders();
+            var overworld = engine.activeLegacyPack();
+            manager.selectLegacyDimension(0, 64, 64);
+            assertSame(overworld, engine.activeLegacyPack());
+
+            // A bad dimension-specific shader must fail even when a generic root shader works.
+            var netherFinal = Files.createDirectories(good.resolve("shaders/world-1")).resolve("final.fsh");
+            Files.writeString(netherFinal, "void main() { gl_FragColor = missingNetherSymbol; }");
+            assertThrows(IllegalStateException.class, () -> manager.selectLegacyDimension(-1, 64, 64));
+            assertSame(overworld, engine.activeLegacyPack());
+            assertTrue(overworld.isReady());
+            Files.writeString(netherFinal, "void main() { gl_FragColor = vec4(0.5); }");
+            manager.selectLegacyDimension(-1, 64, 64);
+            assertEquals("world-1/", engine.activeLegacyPack().config().worldPrefix());
+            service.reloadActivePack();
+            assertEquals("world-1/", engine.activeLegacyPack().config().worldPrefix());
+            manager.selectLegacyDimension(1, 64, 64);
+            assertEquals("world1/", engine.activeLegacyPack().config().worldPrefix());
+            manager.selectLegacyDimension(0, 64, 64);
+            assertEquals("world0/", engine.activeLegacyPack().config().worldPrefix());
+        } finally {
+            device.close();
+        }
+    }
+
+    private static final class RecordingCompiler implements GlslSpirvTranspilerSpi {
+        private final GlslSpirvTranspilerSpi delegate;
+        private final boolean concurrent;
+        private final java.util.Map<String, Integer> sources = new java.util.concurrent.ConcurrentHashMap<>();
+        private final java.util.Set<Long> threads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+        RecordingCompiler(GlslSpirvTranspilerSpi delegate, boolean concurrent) {
+            this.delegate = delegate;
+            this.concurrent = concurrent;
+        }
+
+        @Override public boolean supportsConcurrentTranslation() {
+            return concurrent && delegate.supportsConcurrentTranslation();
+        }
+
+        @Override public TranspiledMsl transpileLegacyGlslToMsl(
+                String label, ShaderStage stage, String source, boolean stripDiscard) {
+            return transpileLegacyGlslToMsl(label, stage, source, stripDiscard, false);
+        }
+
+        @Override public TranspiledMsl transpileLegacyGlslToMsl(
+                String label, ShaderStage stage, String source, boolean stripDiscard, boolean fp16) {
+            threads.add(Thread.currentThread().threadId());
+            var result = delegate.transpileLegacyGlslToMsl(label, stage, source, stripDiscard, fp16);
+            try {
+                var digest = java.security.MessageDigest.getInstance("SHA-256");
+                digest.update(source.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+                var hash = digest.digest(result.mslSource().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String key = label + ":" + stage + ":" + stripDiscard + ":" + fp16;
+                sources.merge(key + ":" + java.util.HexFormat.of().formatHex(hash), 1, Integer::sum);
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new AssertionError(e);
+            }
+            return result;
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "METALITY_UNBOUND_TEST_PACK", matches = ".+")
+    void endWaterProgramsCompileWithLocalPack() throws Exception {
+        var backend = new MetalRenderPearlBackend(tempDir);
+        backend.loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        try {
+            var root = java.nio.file.Path.of(System.getenv("METALITY_UNBOUND_TEST_PACK"));
+            var props = new java.util.Properties();
+            try (var reader = Files.newBufferedReader(root.resolveSibling(root.getFileName() + ".txt"))) {
+                props.load(reader);
+            }
+            var overrides = new java.util.HashMap<String, String>();
+            props.stringPropertyNames().forEach(k -> overrides.put(k, props.getProperty(k)));
+            var gpu = device.metalDevice();
+            var compiler = gpu.glslTranspilerSpi().orElseThrow();
+            var serial = new RecordingCompiler(compiler, false);
+            var parallel = new RecordingCompiler(compiler, true);
+            for (var probe : java.util.List.of(serial, parallel)) {
+                gpu.registerGlslTranspilerSpi(probe);
+                var end = dev.metality.shader.legacy.LegacyIrisPackLoader.load(
+                        gpu, root, 256, 144, 1f, overrides, 1);
+                try (var pack = end.runtimePack()) {
+                    assertTrue(pack.isReady());
+                    assertEquals("world1/", pack.config().worldPrefix());
+                }
+            }
+            assertEquals(68, serial.sources.values().stream().mapToInt(Integer::intValue).sum());
+            assertEquals(serial.sources, parallel.sources);
+            assertEquals(1, serial.threads.size());
+            if (Runtime.getRuntime().availableProcessors() > 1) {
+                assertTrue(parallel.threads.size() > 1);
+            }
+        } finally {
+            device.close();
+        }
+    }
 
     @Test
     void testIrisExpressionEvaluatorAccuracy() {
@@ -121,7 +265,7 @@ public final class LegacyIrisMetalExecutionTest {
     void testRealWorldIrisPacksFullMetalCompilationAndRendering() throws Exception {
         MetalRenderPearlBackend gpuBackend = new MetalRenderPearlBackend(tempDir);
         gpuBackend.loadLibrary();
-        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false));
+        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
         try {
             DefaultMetalityEngine engine = backendDevice.publicEngine();
             MetalGpuDevice gpu = backendDevice.metalDevice();
@@ -569,6 +713,12 @@ public final class LegacyIrisMetalExecutionTest {
 
     @Test
     void testIrisBridgeSlotAndVertexFormatClassification() {
+        assertEquals(LegacyIrisRuntimePack.SLOT_TEXTURED_LIT,
+                Mc263IrisBridge.mapPipelineToGbufferSlot("minecraft:pipeline/particles_particlerain_blended"));
+        assertEquals(LegacyIrisRuntimePack.SLOT_WEATHER,
+                Mc263IrisBridge.mapPipelineToGbufferSlot("minecraft:pipeline/weather_depth"));
+        assertEquals(LegacyIrisRuntimePack.SLOT_WEATHER,
+                Mc263IrisBridge.mapPipelineToGbufferSlot("minecraft:pipeline/rain"));
         assertEquals(LegacyIrisRuntimePack.SLOT_ENTITIES, Mc263IrisBridge.mapPipelineToGbufferSlot("pipeline/entity_cutout_no_cull"));
         assertEquals(LegacyIrisRuntimePack.SLOT_ENTITIES_TRANS, Mc263IrisBridge.mapPipelineToGbufferSlot("pipeline/entity_translucent"));
         assertEquals(LegacyIrisRuntimePack.SLOT_ENTITIES, Mc263IrisBridge.mapPipelineToGbufferSlot("pipeline/armor_cutout_no_cull"));
@@ -648,7 +798,7 @@ public final class LegacyIrisMetalExecutionTest {
 
         MetalRenderPearlBackend gpuBackend = new MetalRenderPearlBackend(tempDir);
         gpuBackend.loadLibrary();
-        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false));
+        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
         try {
             DefaultMetalityEngine engine = backendDevice.publicEngine();
             MetalGpuDevice gpu = backendDevice.metalDevice();

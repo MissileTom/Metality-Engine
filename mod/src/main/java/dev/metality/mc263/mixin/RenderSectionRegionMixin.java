@@ -1,5 +1,6 @@
 package dev.metality.mc263.mixin;
 
+import dev.metality.mc263.shader.IrisCardinalLighting;
 import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.mc263.shader.Mc263ShaderRuntime;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
@@ -20,10 +21,12 @@ public abstract class RenderSectionRegionMixin {
     private static final CardinalLighting METALITY_NEUTRAL_CARDINAL =
             new CardinalLighting(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
 
-    @Inject(method = "cardinalLighting", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "cardinalLighting", at = @At("RETURN"), cancellable = true)
     private void metality$neutralCardinal(CallbackInfoReturnable<CardinalLighting> cir) {
-        if (Mc263ShaderRuntime.isApertureWorldShaderActive() || Mc263IrisBridge.isOldLightingDisabled()) {
+        if (Mc263ShaderRuntime.isApertureWorldShaderActive()) {
             cir.setReturnValue(METALITY_NEUTRAL_CARDINAL);
+        } else if (Mc263IrisBridge.isOldLightingDisabled()) {
+            cir.setReturnValue(IrisCardinalLighting.uniform(cir.getReturnValue()));
         }
     }
 }

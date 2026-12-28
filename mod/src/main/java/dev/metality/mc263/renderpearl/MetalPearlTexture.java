@@ -20,13 +20,30 @@ public final class MetalPearlTexture extends BaseGpuTexture {
         return nativeTexture;
     }
 
-    @Override
-    public boolean isClosed() {
-        return nativeTexture.isClosed();
+    private boolean closed;
+    private int views;
+
+    // RenderPearl permits the creator to drop ownership immediately after upload.
+    // A full-range view shares the native handle and needs its own lifetime.
+    synchronized MetalGpuTexture retainForView() {
+        if (closed || nativeTexture.isClosed()) throw new IllegalStateException("Texture closed");
+        views++;
+        return nativeTexture;
+    }
+
+    synchronized void releaseView() {
+        if (--views == 0 && closed) nativeTexture.close();
     }
 
     @Override
-    public void close() {
-        nativeTexture.close();
+    public synchronized boolean isClosed() {
+        return closed || nativeTexture.isClosed();
+    }
+
+    @Override
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        if (views == 0) nativeTexture.close();
     }
 }

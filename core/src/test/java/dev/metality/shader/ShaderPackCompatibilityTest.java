@@ -25,7 +25,7 @@ final class ShaderPackCompatibilityTest {
 
     @Test
     void acceptsBeta2Abi2ManifestAndRejectsMismatches() {
-        assertEquals("0.1.0-beta.2", ShaderPackCompatibility.engineVersion());
+        assertEquals("0.2.0-alpha.1", ShaderPackCompatibility.engineVersion());
         assertEquals(2, ShaderPackCompatibility.currentShaderAbi());
 
         var beta2Ok = ShaderPackCompatibility.evaluateManifestJson("""
@@ -133,11 +133,15 @@ final class ShaderPackCompatibilityTest {
     }
 
     @Test
-    void verifiesFirstPartyMeteorPacksAreCompatibleWithCurrentEngine() {
+    void verifiesFirstPartyMeteorManifestCompatibility() throws java.net.URISyntaxException {
         for (String prop : new String[]{"metality.meteor.dusk.pack", "metality.meteor.zenith.pack"}) {
             String p = System.getProperty(prop);
             assertNotNull(p, "Missing system property " + prop);
-            Path dir = Path.of(p);
+            Path configured = Path.of(p);
+            // Check external packs when installed. A partial installation must still fail.
+            Path dir = Files.notExists(configured)
+                    ? Path.of(getClass().getResource("/meteor-manifests/" + configured.getFileName()).toURI())
+                    : configured;
             var res = ShaderPackCompatibility.evaluate(dir, ShaderPackFormat.APERTURE_TS);
             assertTrue(res.isCompatible(), () -> "Expected compatible first-party pack at " + dir + ": " + res.detailMessage());
             assertEquals(ShaderPackCompatibility.Status.COMPATIBLE, res.status());

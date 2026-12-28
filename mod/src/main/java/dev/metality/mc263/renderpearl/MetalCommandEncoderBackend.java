@@ -92,7 +92,8 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
             MetalityFrameProfiler.recordRpPassCreate();
         }
 
-        var colorAtts = descriptor.colorAttachments();
+        var subpass = descriptor.layout().subpass(0);
+        var colorAtts = subpass.colorAttachments();
         int rawCount = colorAtts != null ? Math.min(4, colorAtts.size()) : 0;
         MetalGpuTexture[] colorTexs = scratchColorTexArrays[rawCount];
         int[] colorFormats = scratchColorFormatArrays[rawCount];
@@ -102,20 +103,19 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
         int height = 1;
 
         for (int i = 0; i < rawCount; ++i) {
-            var att = colorAtts.get(i);
+            var att = descriptor.attachments().get(colorAtts.getByte(i));
             colorTexs[i] = null;
             colorFormats[i] = 0;
             clearRgbas[i] = null;
-            storeColors[i] = true;
+            storeColors[i] = att.store();
             if (att != null && att.textureView() instanceof MetalPearlTextureView view) {
                 MetalGpuTexture tex = view.resolvedNativeTexture();
                 colorTexs[i] = tex;
                 colorFormats[i] = tex.format();
                 width = Math.max(width, view.getWidth(0));
                 height = Math.max(height, view.getHeight(0));
-                Optional<Vector4fc> clearOpt = att.clearValue();
-                if (clearOpt != null && clearOpt.isPresent()) {
-                    Vector4fc v = clearOpt.get();
+                if (att.clearValue() != null) {
+                    Vector4fc v = att.clearValue().color();
                     float[] slot = scratchClearRgbaSlots[i];
                     slot[0] = v.x();
                     slot[1] = v.y();
@@ -129,7 +129,8 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
         MetalGpuTexture depthTex = null;
         int depthFormat = 0;
         Double clearDepth = null;
-        var depthAtt = descriptor.depthAttachment();
+        int depthIndex = subpass.depthStencilAttachment();
+        var depthAtt = depthIndex < 0 ? null : descriptor.attachments().get(depthIndex);
         if (depthAtt != null && depthAtt.textureView() instanceof MetalPearlTextureView dView) {
             depthTex = dView.resolvedNativeTexture();
             depthFormat = depthTex.format();
@@ -137,9 +138,8 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
                 width = Math.max(width, dView.getWidth(0));
                 height = Math.max(height, dView.getHeight(0));
             }
-            OptionalDouble cd = depthAtt.clearValue();
-            if (cd != null && cd.isPresent()) {
-                clearDepth = cd.getAsDouble();
+            if (depthAtt.clearValue() != null) {
+                clearDepth = (double) depthAtt.clearValue().depth();
             }
         }
 
@@ -220,20 +220,8 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
     }
 
     @Override
-    public void clearColorAndDepthTextures(
-            GpuTexture colorTexture, Vector4fc clearColor, GpuTexture depthTexture, double clearDepth,
-            int regionX, int regionY, int regionWidth, int regionHeight, int mipLevel
-    ) {
-        submitRenderPass();
-        MetalGpuTexture ct = colorTexture instanceof MetalPearlTexture pt ? pt.nativeTexture() : null;
-        MetalGpuTexture dt = depthTexture instanceof MetalPearlTexture dtTex ? dtTex.nativeTexture() : null;
-        if (Mc263IrisBridge.isMainPassInterceptActive() && Mc263IrisBridge.isMainWorldRenderTarget(ct)) {
-            return;
-        }
-        nativeEncoder.clearColorAndDepthRegion(
-                ct, clearColor.x(), clearColor.y(), clearColor.z(), clearColor.w(),
-                dt, clearDepth, mipLevel, regionX, regionY, regionWidth, regionHeight
-        );
+    public void clearStencilTexture(GpuTexture texture, byte value) {
+        throw new UnsupportedOperationException("Metal stencil-only clears require a stencil attachment");
     }
 
     @Override
@@ -320,15 +308,7 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
     }
 
     @Override
-    public void copyTextureToBuffer(GpuTexture source, GpuBuffer destination, long offset, Runnable callback, int mipLevel) {
-        if (source == null) {
-            return;
-        }
-        copyTextureToBuffer(source, destination, offset, callback, mipLevel, 0, 0, source.getWidth(mipLevel), source.getHeight(mipLevel));
-    }
-
-    @Override
-    public void copyTextureToBuffer(GpuTexture source, GpuBuffer destination, long offset, Runnable callback, int mipLevel, int x, int y, int width, int height) {
+    public void copyTextureToBuffer(GpuTexture source, GpuBuffer destination, long offset, int mipLevel, int x, int y, int width, int height) {
         submitRenderPass();
         if (source instanceof MetalPearlTexture srcTex && destination instanceof MetalPearlBuffer dstBuf
                 && width > 0 && height > 0) {
@@ -336,7 +316,6 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
             int bpr = Math.max(1, width) * bpp;
             nativeEncoder.copyTextureToBuffer(srcTex.nativeTexture(), dstBuf.nativeBuffer(), offset, bpr, width, height);
         }
-        deviceBackend.enqueueReadbackCallback(callback);
     }
 
     @Override

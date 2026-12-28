@@ -72,6 +72,10 @@ public final class IrisExpressionEvaluator {
         int biomeCategory();
         int biomePrecipitation();
         boolean isAlive();
+        default boolean isOnGround() { return false; }
+        default boolean isSneaking() { return false; }
+        default boolean isCurrentBiomeModded() { return false; }
+        default boolean isSprinting() { return false; }
     }
 
     private sealed interface Expr {
@@ -227,24 +231,14 @@ public final class IrisExpressionEvaluator {
                     return 0.0;
                 }
                 case "smooth" -> {
-                    int sid;
-                    double target;
-                    double fadeUp;
-                    double fadeDown;
-                    if (args.size() >= 4) {
-                        sid = (int) Math.round(args.get(0).evalScalar(ctx));
-                        target = args.get(1).evalScalar(ctx);
-                        fadeUp = args.get(2).evalScalar(ctx);
-                        fadeDown = args.get(3).evalScalar(ctx);
-                    } else if (args.size() >= 3) {
-                        sid = implicitSmoothId;
-                        target = args.get(0).evalScalar(ctx);
-                        fadeUp = args.get(1).evalScalar(ctx);
-                        fadeDown = args.get(2).evalScalar(ctx);
-                    } else {
+                    if (args.size() < 3) {
                         return args.isEmpty() ? 0.0 : args.get(0).evalScalar(ctx);
                     }
-                    return ctx.evalSmooth(sid, target, fadeUp, fadeDown);
+                    // Iris maintains history per expression. The optional legacy ID can
+                    // repeat across unrelated calls, including Unbound's two eye filters.
+                    int start = args.size() >= 4 ? 1 : 0;
+                    return ctx.evalSmooth(implicitSmoothId, args.get(start).evalScalar(ctx),
+                            args.get(start + 1).evalScalar(ctx), args.get(start + 2).evalScalar(ctx));
                 }
                 case "vec2", "vec3", "vec4" -> { return args.isEmpty() ? 0.0 : args.get(0).evalScalar(ctx); }
                 default -> { return 0.0; }
@@ -422,8 +416,8 @@ public final class IrisExpressionEvaluator {
             if (local != null) {
                 return local[0];
             }
-            if (name.startsWith("BIOME_")) {
-                return biomeConstValue(name);
+            if (name.startsWith("BIOME_") || name.startsWith("CAT_")) {
+                return IrisBiomeIds.constant(name);
             }
             return switch (name) {
                 case "viewWidth" -> in.viewWidth();
@@ -451,8 +445,12 @@ public final class IrisExpressionEvaluator {
                 case "playerMood" -> in.playerMood();
                 case "endFlashIntensity" -> in.endFlashIntensity();
                 case "biome" -> in.biomeId();
+                case "euphoriaPatchesIsCurrentBiomeModded" -> in.isCurrentBiomeModded() ? 1.0 : 0.0;
                 case "biome_category" -> in.biomeCategory();
                 case "biome_precipitation" -> in.biomePrecipitation();
+                case "is_on_ground" -> in.isOnGround() ? 1.0 : 0.0;
+                case "is_sneaking" -> in.isSneaking() ? 1.0 : 0.0;
+                case "is_sprinting" -> in.isSprinting() ? 1.0 : 0.0;
                 case "is_alive" -> in.isAlive() ? 1.0 : 0.0;
                 case "pi", "PI" -> Math.PI;
                 case "true" -> 1.0;
@@ -467,14 +465,13 @@ public final class IrisExpressionEvaluator {
                 smoothStates.put(id, target);
                 return target;
             }
-            double halfLife = (target > prev) ? timeUp : timeDown;
-            double dt = Math.max(0.0001, in.frameTime());
-            double next;
-            if (halfLife <= 1e-4) {
-                next = target;
-            } else {
-                double factor = 1.0 - Math.exp(-dt / Math.max(halfLife * 0.5, 1e-4));
-                next = prev + (target - prev) * factor;
+            // Iris SmoothFloat expresses its half-lives in tenths of a second.
+            float halfLife = (float) (target > prev ? timeUp : timeDown) * 0.1f;
+            double next = target;
+            if (halfLife > 0f) {
+                float decay = (float) (Math.log(2.0) / halfLife);
+                float factor = 1f - (float) Math.exp(-decay * in.frameTime());
+                next = (1f - factor) * prev.floatValue() + factor * (float) target;
             }
             smoothStates.put(id, next);
             return next;
@@ -487,29 +484,6 @@ public final class IrisExpressionEvaluator {
             }
         }
 
-        private static double biomeConstValue(String name) {
-            return switch (name) {
-                case "BIOME_NETHER_WASTES" -> 8;
-                case "BIOME_CRIMSON_FOREST" -> 171;
-                case "BIOME_WARPED_FOREST" -> 172;
-                case "BIOME_BASALT_DELTAS" -> 173;
-                case "BIOME_SOUL_SAND_VALLEY" -> 170;
-                case "BIOME_PALE_GARDEN" -> 200;
-                case "BIOME_SULFUR_CAVES" -> 201;
-                case "BIOME_SNOWY_PLAINS", "BIOME_SNOWY_TAIGA", "BIOME_SNOWY_SLOPES",
-                     "BIOME_FROZEN_PEAKS", "BIOME_JAGGED_PEAKS", "BIOME_GROVE", "BIOME_FROZEN_RIVER",
-                     "BIOME_FROZEN_OCEAN", "BIOME_DEEP_FROZEN_OCEAN", "BIOME_SNOWY_BEACH", "BIOME_ICE_SPIKES" -> 12;
-                case "BIOME_DESERT" -> 2;
-                case "BIOME_CHERRY_GROVE" -> 185;
-                case "BIOME_LUSH_CAVES" -> 174;
-                case "BIOME_DEEP_DARK" -> 184;
-                case "BIOME_SWAMP" -> 6;
-                case "BIOME_MANGROVE_SWAMP" -> 183;
-                case "BIOME_MUSHROOM_FIELDS" -> 14;
-                case "BIOME_JUNGLE", "BIOME_SPARSE_JUNGLE", "BIOME_BAMBOO_JUNGLE" -> 21;
-                default -> Math.abs(name.hashCode() % 1000) + 1000;
-            };
-        }
     }
 
     private static final class Parser {

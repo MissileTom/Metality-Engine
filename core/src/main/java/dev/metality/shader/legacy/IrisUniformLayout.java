@@ -84,6 +84,16 @@ public final class IrisUniformLayout {
         }
     }
 
+    // The spare camera-position lane carries camera flags without changing the UBO layout.
+    public static final int LEFT_HANDED = 1 << 0;
+    public static final int INVISIBLE = 1 << 1;
+    public static final int GLIDING = 1 << 2;
+    public static final int HEAVY_FOG = 1 << 3;
+    public static final int MODDED_BIOME = 1 << 4;
+    public static final int HIDDEN_HUD = 1 << 5;
+    public static final int SPECTATOR = 1 << 6;
+    public static final int DETACHED = 1 << 7;
+
     private static final Map<String, String> STANDARD_UNIFORM_MACROS = Map.ofEntries(
             Map.entry("gbufferModelView", "_m_gbufferModelView"),
             Map.entry("gbufferModelViewInverse", "_m_gbufferModelViewInverse"),
@@ -97,6 +107,12 @@ public final class IrisUniformLayout {
             Map.entry("shadowProjectionInverse", "_m_shadowProjectionInverse"),
             Map.entry("cameraPosition", "(_m_camPos_ftc.xyz)"),
             Map.entry("frameTimeCounter", "(_m_camPos_ftc.w)"),
+            Map.entry("euphoriaPatchesFrozenTimeOffset", "(_m_camFract_rainF.w)"),
+            Map.entry("euphoriaPatchesCurrentDayMillis", "(_m_prevCamInt.w)"),
+            // No season provider in the vanilla 26.4.1 profile.
+            Map.entry("euphoriaPatchesCurrentSeasonTick", "0"),
+            Map.entry("euphoriaPatchesSeasonDuration", "0"),
+            Map.entry("euphoriaPatchesTotalSeasonDuration", "0"),
             Map.entry("previousCameraPosition", "(_m_prevCamPos_ft.xyz)"),
             Map.entry("frameTime", "(_m_prevCamPos_ft.w)"),
             Map.entry("sunPosition", "(_m_sunPos_sunAngle.xyz)"),
@@ -134,6 +150,8 @@ public final class IrisUniformLayout {
             Map.entry("thunderStrength", "(_m_prevCamFract_thunder.w)"),
             Map.entry("lightningBoltPosition", "(_m_lightningBoltPos)"),
             Map.entry("endFlashIntensity", "(_m_extraFloat0.x)"),
+            Map.entry("endFlashPosition", "(_m_reservedMat0[0].xyz)"),
+            Map.entry("previousEndFlashIntensity", "(_m_reservedMat0[0].w)"),
             Map.entry("atlasSize", "ivec2(int(_m_extraFloat0.z), int(_m_extraFloat0.w))"),
             Map.entry("worldTime", "(_m_int0.x)"),
             Map.entry("worldDay", "(_m_int0.y)"),
@@ -158,8 +176,8 @@ public final class IrisUniformLayout {
             Map.entry("entityId", "(_metality_DrawMeta.y)"),
             Map.entry("blockEntityId", "(_metality_DrawMeta.z)"),
             Map.entry("currentRenderedItemId", "(_metality_DrawMeta.z)"),
-            Map.entry("is_invisible", "(false)"),
-            Map.entry("isSpectator", "(false)"),
+            Map.entry("is_invisible", "((_m_camInt.w & " + INVISIBLE + ") != 0)"),
+            Map.entry("isSpectator", "((_m_camInt.w & " + SPECTATOR + ") != 0)"),
             // Iris 1.6+ & Chocapic/Bliss standard aliases
             Map.entry("projectionMatrix", "_metality_ProjectionMatrix"),
             Map.entry("projectionMatrixInverse", "_metality_ProjectionMatrixInverse"),
@@ -169,8 +187,12 @@ public final class IrisUniformLayout {
             Map.entry("textureMatrix", "_metality_TextureMatrix0"),
             Map.entry("chunkOffset", "(_metality_ChunkOffsetAndAlphaRef.xyz)"),
             Map.entry("texelSize", "vec2(1.0 / max(_m_viewParams.x, 1.0), 1.0 / max(_m_viewParams.y, 1.0))"),
-            Map.entry("hideGUI", "(0)"),
-            Map.entry("isFirstPerson", "(true)")
+            Map.entry("isRightHanded", "((_m_camInt.w & " + LEFT_HANDED + ") == 0)"),
+            Map.entry("isElytraFlying", "((_m_camInt.w & " + GLIDING + ") != 0)"),
+            Map.entry("heavyFog", "((_m_camInt.w & " + HEAVY_FOG + ") != 0)"),
+            Map.entry("isCurrentBiomeModded", "((_m_camInt.w & " + MODDED_BIOME + ") != 0)"),
+            Map.entry("hideGUI", "((_m_camInt.w & " + HIDDEN_HUD + ") != 0)"),
+            Map.entry("isFirstPerson", "((_m_camInt.w & " + DETACHED + ") == 0)")
     );
 
     private IrisUniformLayout() {}

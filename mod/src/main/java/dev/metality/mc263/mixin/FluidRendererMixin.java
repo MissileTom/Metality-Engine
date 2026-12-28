@@ -1,34 +1,46 @@
 package dev.metality.mc263.mixin;
 
-import dev.metality.mc263.shader.Mc263ShaderRuntime;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
+import dev.metality.mc263.shader.LavaExposure;
+import dev.metality.mc263.shader.Mc263IrisBridge;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.FluidRenderer;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.Slice;
 
-/**
- * 停用原版方塊化像素水網格幾何體（保留熔岩），由 Meteor Shader 3D 物理波浪與水下折射管線完整繪製水面。
- */
 @Mixin(FluidRenderer.class)
-public abstract class FluidRendererMixin {
+abstract class FluidRendererMixin {
+    // Vanilla tests the top directly and uses shouldRenderFace for the other five faces.
+    @ModifyExpressionValue(method = "tesselate", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/block/FluidRenderer;isNeighborSameFluid(Lnet/minecraft/world/level/material/FluidState;Lnet/minecraft/world/level/material/FluidState;)Z"),
+            require = 1, allow = 1)
+    private boolean metality$coveredLavaTop(boolean covered, BlockAndTintGetter level, BlockPos pos,
+            FluidRenderer.Output output, BlockState state, FluidState fluid) {
+        return covered || (Mc263IrisBridge.isLegacyIrisActive()
+                && fluid.isSourceOfType(Fluids.LAVA) && LavaExposure.hidden(level, pos));
+    }
 
-    @Inject(method = "tesselate", at = @At("HEAD"), cancellable = true)
-    private void metality$suppressVanillaWater(
-            BlockAndTintGetter level,
-            BlockPos pos,
-            FluidRenderer.Output output,
-            BlockState blockState,
-            FluidState fluidState,
-            CallbackInfo ci
-    ) {
-        if (fluidState != null && fluidState.is(FluidTags.WATER) && Mc263ShaderRuntime.shouldSuppressVanillaWaterMesh()) {
-            ci.cancel();
+    // The two U samples after the overlay check belong to vertical faces only.
+    // Top and bottom UVs, including the flow-angle rotation, must stay untouched.
+    @WrapOperation(method = "tesselate", slice = @Slice(from = @At(ordinal = 0, value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/block/FluidModel;overlayMaterial()Lnet/minecraft/client/resources/model/sprite/Material$Baked;")),
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;getU(F)F"),
+            require = 2, allow = 2)
+    private float metality$lavaSideU(TextureAtlasSprite sprite, float u, Operation<Float> original,
+            @Local(argsOnly = true) FluidState fluid) {
+        if (fluid.getType() == Fluids.LAVA && Mc263IrisBridge.isLegacyIrisActive()) {
+            u = LavaExposure.sideU(u);
         }
+        return original.call(sprite, u);
     }
 }

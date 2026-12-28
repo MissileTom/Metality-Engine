@@ -290,6 +290,7 @@ public final class LegacyGlslPreprocessor {
 
         int braceDepth = 0;
         String[] lines = expanded.split("\\R", -1);
+        joinGlobalInitializers(lines);
 
         // Pass 0: strip unused sampler uniforms and assign priority slots (0..15 first)
         record DeclaredSampler(String rawName, String canonicalName, String uType, boolean isShadow, boolean is3D, boolean isInt) {}
@@ -355,7 +356,9 @@ public final class LegacyGlslPreprocessor {
         for (int tier = 0; tier <= 2; ++tier) {
             for (DeclaredSampler ds : keptSamplers) {
                 if (samplerPriorityTier(ds.canonicalName()) != tier) continue;
-                String key = ds.canonicalName() + "|" + ds.isShadow();
+                // Aliases share the backing texture but remain separate GLSL variables.
+                // SPIRV-Cross emits one Metal resource argument per live variable.
+                String key = ds.rawName();
                 if (!samplerNameToSlot.containsKey(key)) {
                     int slot = nextSamplerSlot++;
                     samplerNameToSlot.put(key, slot);
@@ -410,9 +413,7 @@ public final class LegacyGlslPreprocessor {
                                 repl.append("// unused sampler stripped: ").append(d.name).append('\n');
                                 continue;
                             }
-                            String canon = canonicalSamplerName(d.name);
-                            boolean isShadow = uType.contains("Shadow");
-                            String key = canon + "|" + isShadow;
+                            String key = d.name;
                             String declName = "texture".equals(d.name) ? "_metality_samp_texture" : d.name;
                             if ("texture".equals(d.name)) {
                                 hasSamplerNamedTexture = true;
@@ -434,8 +435,10 @@ public final class LegacyGlslPreprocessor {
                                 } else if (customSlots.containsKey(d.name)) {
                                     String fn = "_m_uinit_" + (++initFnCounter);
                                     initCallNames.add("    " + fn + "();");
-                                    String cm = IrisUniformLayout.customUniformMacro(customSlots.get(d.name));
-                                    String rhs = coerceUniformExpr(uType, d.name, cm);
+                                    var slot = customSlots.get(d.name);
+                                    String cm = IrisUniformLayout.customUniformMacro(slot);
+                                    String rhs = "bool".equals(uType) && "bool".equals(slot.glslType())
+                                            ? cm : coerceUniformExpr(uType, d.name, cm);
                                     repl.append(uType).append(' ').append(d.name).append(d.arraySuffix).append("; ")
                                             .append("void ").append(fn).append("() { ").append(d.name).append(" = ").append(rhs).append("; }\n");
                                 } else if (d.initializer != null) {
@@ -616,8 +619,8 @@ public final class LegacyGlslPreprocessor {
         header.append("#extension GL_GOOGLE_include_directive : enable\n");
 
         // Emit platform / Iris value constants (user & shader macros are already evaluated & emitted inside finalBody)
-        header.append("#define MC_VERSION 12104\n");
-        header.append("#define MC_GL_VERSION 410\n");
+        header.append("#define MC_VERSION ").append(IrisGlslPreprocessorEvaluator.MC_VERSION).append('\n');
+        header.append("#define MC_GL_VERSION 41\n");
         header.append("#define MC_GLSL_VERSION 410\n");
         header.append("#define MC_OS_MAC 1\n");
         header.append("#define MC_VENDOR_APPLE 1\n");
@@ -625,7 +628,7 @@ public final class LegacyGlslPreprocessor {
         header.append("#define MC_SHADOW_QUALITY 1.0\n");
         header.append("#define MC_HAND_DEPTH 0.125\n");
         header.append("#define IS_IRIS 1\n");
-        header.append("#define IRIS_VERSION 10808\n");
+        header.append("#define IRIS_VERSION ").append(IrisGlslPreprocessorEvaluator.IRIS_VERSION).append('\n');
         header.append("#define METALITY_APPLE_SILICON 1\n");
         for (var e : finalMacros.entrySet()) {
             String k = e.getKey();
@@ -688,7 +691,8 @@ public final class LegacyGlslPreprocessor {
             emitVertexStageAdapter(header, passKind);
             finalBody = injectIntoMainAndPost(finalBody, initCallNames,
                     buildVertexMainPrologue(passKind),
-                    (passKind != PassKind.FULLSCREEN) ? "\n    gl_Position.z = gl_Position.z * 0.5 + gl_Position.w * 0.5;\n" : "");
+                    (passKind != PassKind.FULLSCREEN) ? "\n    gl_Position.z = gl_Position.z * 0.5 + gl_Position.w * 0.5;\n"
+                            + "    if (_m_fmt == 14u) gl_Position = vec4(_m_skyTriangle, 1.0, 1.0);\n" : "");
         } else if (stage == ShaderStage.FRAGMENT) {
             Map<Integer, Integer> rtLoc = new HashMap<>();
             for (int i = 0; i < renderTargets.length; ++i) {
@@ -764,6 +768,37 @@ public final class LegacyGlslPreprocessor {
         }
     }
 
+    // The declaration rewriter is line-based, but GLSL global expressions may span
+    // lines. Keep dependent initializers in source order after uniform assignment.
+    private static void joinGlobalInitializers(String[] lines) {
+        int depth = 0;
+        for (int i = 0; i < lines.length; ++i) {
+            String line = lines[i];
+            if (line.stripLeading().startsWith("#")) continue;
+            if (depth == 0 && line.contains("=") && !line.contains(";") && !line.contains("{")
+                    && TOPLEVEL_GLOBAL_INIT_PATTERN.matcher(line + ";").matches()) {
+                StringBuilder statement = new StringBuilder(line);
+                for (int j = i + 1; j < lines.length; ++j) {
+                    String next = lines[j].strip();
+                    if (next.startsWith("#") || next.contains("{") || next.contains("}")) break;
+                    if (next.isEmpty() || next.startsWith("//")) continue;
+                    statement.append(' ').append(next);
+                    if (next.contains(";")) {
+                        if (next.indexOf(';') == next.length() - 1) {
+                            lines[i] = statement.toString();
+                            for (int k = i + 1; k <= j; ++k) lines[k] = "";
+                        }
+                        break;
+                    }
+                }
+            }
+            for (int k = 0; k < line.length(); ++k) {
+                if (line.charAt(k) == '{') ++depth;
+                if (line.charAt(k) == '}') --depth;
+            }
+        }
+    }
+
     private static List<String> buildVertexMainPrologue(PassKind passKind) {
         if (passKind == PassKind.FULLSCREEN) {
             return List.of(
@@ -785,33 +820,91 @@ public final class LegacyGlslPreprocessor {
             );
         }
         return List.of(
+                "    vec2 _m_skyTriangle = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);",
                 "    uint _m_fmt = uint(_metality_DrawMeta.w) & 0xFFu;",
                 "    uint _m_strideW = (uint(_metality_DrawMeta.w) >> 8u) & 0xFFu;",
-                "    if (_m_strideW == 0u) _m_strideW = 7u;",
+                "    if (_m_strideW == 0u && _m_fmt != 13u) _m_strideW = 7u;",
                 "    uint _m_w = uint(gl_VertexID) * _m_strideW;",
-                "    vec3 _m_pos = _m_f3(_m_w);",
+                "    vec3 _m_pos = (_m_fmt == 13u || _m_fmt == 14u) ? vec3(0.0) : _m_f3(_m_w);",
                 "    vec4 _m_col = vec4(1.0);",
                 "    vec2 _m_uv0 = vec2(0.0);",
                 "    vec2 _m_uv2 = vec2(240.0, 240.0);",
+                "    float _m_emission = 0.0;",
                 "    vec3 _m_nrm = vec3(0.0, 1.0, 0.0);",
                 "    vec4 _m_midUv = vec4(0.0);",
                 "    vec4 _m_tan = vec4(1.0, 0.0, 0.0, 1.0);",
                 "    vec3 _m_quadCenterLocal = _m_pos;",
-                "    if (_m_fmt == 1u || _m_fmt == 8u) {",
-                "        _m_col = _m_u8x4(_vboWords[_m_w + 3u]);",
-                "        _m_uv0 = _m_f2(_m_w + 4u);",
-                "        _m_uv2 = _m_s16x2(_vboWords[_m_w + 6u]);",
-                "        uint _m_bvMod4 = (uint(_metality_DrawMeta.w) >> 18u) & 3u;",
-                "        uint _m_qb = (((uint(gl_VertexID) - _m_bvMod4) & ~3u) + _m_bvMod4) * _m_strideW;",
-                "        vec3 _p0 = _m_f3(_m_qb);",
-                "        vec3 _p1 = _m_f3(_m_qb + _m_strideW);",
-                "        vec3 _p2 = _m_f3(_m_qb + _m_strideW * 2u);",
-                "        vec3 _p3 = _m_f3(_m_qb + _m_strideW * 3u);",
-                "        vec2 _t0 = _m_f2(_m_qb + 4u);",
-                "        vec2 _t1 = _m_f2(_m_qb + _m_strideW + 4u);",
-                "        vec2 _t2 = _m_f2(_m_qb + _m_strideW * 2u + 4u);",
-                "        vec2 _t3 = _m_f2(_m_qb + _m_strideW * 3u + 4u);",
+                "    if (_m_fmt == 1u || _m_fmt == 8u || _m_fmt == 13u) {",
+                "        vec3 _p0, _p1, _p2, _p3;",
+                "        vec2 _t0, _t1, _t2, _t3;",
+                "        uint _m_ib = uint(gl_InstanceID) * (_m_fmt == 13u ? _m_strideW : 4u);",
+                "        if (_m_fmt == 13u) {",
+                "            // Section offsets count RGBA32_UINT texels. A face and each baked corner span two texels.",
+                "            uint _m_face = 4u * _instWords[_m_ib + 4u] + 8u * (uint(gl_VertexID) >> 2u);",
+                "            uint _m_corner = uint(gl_VertexID) & 3u;",
+                "            uint _m_baked = 4u * _instWords[_m_ib + 5u] + 32u * _vboWords[_m_face + 5u];",
+                "            uint _m_vertex = _m_baked + 8u * _m_corner;",
+                "            uint _m_xyz = _vboWords[_m_face];",
+                "            _m_emission = float((_m_xyz >> 24u) & 15u);",
+                "            vec3 _m_base = (vec3(uvec3(_m_xyz, _m_xyz >> 8u, _m_xyz >> 16u) & 255u) - 7.0) / 15.0;",
+                // SectionBufferBuilder rounds model offsets to fifteenths of a block.
+                // Recover the extra precision only for a displaced base that agrees
+                // with the world's horizontal block offset function on every axis.
+                "            vec3 _m_cell = round(_m_base);",
+                "            if (any(notEqual(_m_cell, _m_base))) {",
+                "                uvec2 _m_xz = uvec2(_instWords[_m_ib], _instWords[_m_ib + 2u]) + uvec2(_m_cell.xz);",
+                "                uint _m_h = (_m_xz.x * 3129871u) ^ (_m_xz.y * 116129781u);",
+                "                _m_h = (_m_h * _m_h * 42317861u + _m_h * 11u) >> 16u;",
+                "                vec3 _m_jitter = vec3(uvec3(_m_h, _m_h >> 4u, _m_h >> 8u) & 15u) / 15.0;",
+                "                _m_jitter.xz = (_m_jitter.xz - 0.5) * 0.5;",
+                "                _m_jitter.y = (_m_base.y == _m_cell.y) ? 0.0 : (_m_jitter.y - 1.0) * 0.2;",
+                "                if (all(equal(round(_m_jitter * 15.0), round((_m_base - _m_cell) * 15.0)))) {",
+                "                    _m_base = _m_cell + _m_jitter;",
+                "                }",
+                "            }",
+                "            _m_pos = _m_base + _m_f3(_m_vertex);",
+                "            _m_uv0 = _m_f2(_m_vertex + 3u);",
+                "            uint _m_light = _vboWords[_m_face + 3u + (_m_corner >> 1u)] >> (16u * (_m_corner & 1u));",
+                "            _m_uv2 = vec2(_m_light & 255u, (_m_light >> 8u) & 255u);",
+                "            float _m_ao = _m_u8x4(_vboWords[_m_face + 2u])[_m_corner];",
+                "            _m_col = vec4(_m_u8x4(_vboWords[_m_face + 1u]).yzw, _m_ao);",
+                "            _p0 = _m_base + _m_f3(_m_baked);",
+                "            _p1 = _m_base + _m_f3(_m_baked + 8u);",
+                "            _p2 = _m_base + _m_f3(_m_baked + 16u);",
+                "            _p3 = _m_base + _m_f3(_m_baked + 24u);",
+                "            _t0 = _m_f2(_m_baked + 3u);",
+                "            _t1 = _m_f2(_m_baked + 11u);",
+                "            _t2 = _m_f2(_m_baked + 19u);",
+                "            _t3 = _m_f2(_m_baked + 27u);",
+                "        } else {",
+                "            _m_col = _m_u8x4(_vboWords[_m_w + 3u]);",
+                "            _m_uv0 = _m_f2(_m_w + 4u);",
+                "            _m_uv2 = _m_s16x2(_vboWords[_m_w + 6u]);",
+                "            uint _m_bvMod4 = (uint(_metality_DrawMeta.w) >> 18u) & 3u;",
+                "            uint _m_qb = (((uint(gl_VertexID) - _m_bvMod4) & ~3u) + _m_bvMod4) * _m_strideW;",
+                "            _p0 = _m_f3(_m_qb);",
+                "            _p1 = _m_f3(_m_qb + _m_strideW);",
+                "            _p2 = _m_f3(_m_qb + _m_strideW * 2u);",
+                "            _p3 = _m_f3(_m_qb + _m_strideW * 3u);",
+                "            _t0 = _m_f2(_m_qb + 4u);",
+                "            _t1 = _m_f2(_m_qb + _m_strideW + 4u);",
+                "            _t2 = _m_f2(_m_qb + _m_strideW * 2u + 4u);",
+                "            _t3 = _m_f2(_m_qb + _m_strideW * 3u + 4u);",
+                "        }",
                 "        _m_midUv = vec4(0.25 * (_t0 + _t1 + _t2 + _t3), 0.0, 1.0);",
+                // Iris/Sodium on macOS samples one sixteenth of a texel inside each
+                // terrain corner. Work in texel space since our atlas can be wider.
+                // Keep the original midpoint and tangent inputs for material lookup.
+                passKind == PassKind.GBUFFER_TERRAIN || passKind == PassKind.SHADOW
+                        ? """
+                            if (_m_fmt == 1u || _m_fmt == 13u) {
+                                vec2 _m_grid = max(_m_extraFloat0.zw, vec2(1.0)) * 16.0;
+                                vec2 _m_dir = sign(_m_midUv.xy - _m_uv0);
+                                vec2 _m_inset = (floor(_m_uv0 * _m_grid + 0.5) + _m_dir) / _m_grid;
+                                _m_uv0 = clamp(_m_inset, min(_m_uv0, _m_midUv.xy), max(_m_uv0, _m_midUv.xy));
+                            }
+                            """
+                        : "",
                 "        _m_quadCenterLocal = 0.25 * (_p0 + _p1 + _p2 + _p3);",
                 "        vec3 _e1 = _p1 - _p0; vec3 _e2 = _p2 - _p0;",
                 "        vec3 _cr = cross(_e1, _e2);",
@@ -829,8 +922,7 @@ public final class LegacyGlslPreprocessor {
                 "            vec3 _tRef = (abs(_m_nrm.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);",
                 "            _m_tan = vec4(normalize(cross(_tRef, _m_nrm)), 1.0);",
                 "        }",
-                "        if ((uint(_metality_DrawMeta.w) & 0x10000u) != 0u) {",
-                "            uint _m_ib = uint(gl_InstanceID) * 4u;",
+                "        if (_m_fmt == 13u || (uint(_metality_DrawMeta.w) & 0x10000u) != 0u) {",
                 "            ivec3 _m_cpos = ivec3(int(_instWords[_m_ib]), int(_instWords[_m_ib + 1u]), int(_instWords[_m_ib + 2u]));",
                 "            vec3 _m_coff = vec3(_m_cpos - _m_camInt.xyz) - _m_camFract_rainF.xyz;",
                 "            _m_pos += _m_coff;",
@@ -875,6 +967,10 @@ public final class LegacyGlslPreprocessor {
                 "        _m_midUv = vec4(_m_uv0, 0.0, 1.0);",
                 "    }",
                 "    _metality_Vertex = vec4(_m_pos, 1.0);",
+                "    if (_m_fmt == 14u) {",
+                "        _metality_Vertex = _metality_ModelViewMatrixInverse * (_metality_ProjectionMatrixInverse * vec4(_m_skyTriangle, 1.0, 1.0));",
+                "        _m_col = vec4(_m_skyCol_aspect.xyz, 1.0);",
+                "    }",
                 "    _metality_Color = _m_col;",
                 "    _metality_Normal = _m_nrm;",
                 "    _metality_MultiTexCoord0 = vec4(_m_uv0, 0.0, 1.0);",
@@ -882,13 +978,16 @@ public final class LegacyGlslPreprocessor {
                 "    _metality_mc_midTexCoord = _m_midUv;",
                 "    _metality_at_tangent = _m_tan;",
                 "    vec3 _m_blockProbe = _m_quadCenterLocal + _m_camPos_ftc.xyz - _m_nrm * 0.05;",
-                "    int _m_blkId = (_m_fmt == 1u) ? _m_lookupBlockId(_m_blockProbe) : -1;",
-                "    if (_m_blkId <= 0 && _metality_DrawMeta.x == 17 && _m_extraFloat0.y > 0.5) {",
-                "        _m_blkId = int(_m_extraFloat0.y + 0.5);",
+                "    int _m_blkId = (_m_fmt == 1u || _m_fmt == 13u) ? _m_lookupBlockId(_m_blockProbe) : -1;",
+                "    if (_metality_DrawMeta.x == 17 && _m_extraFloat0.y > 0.5) {",
+                "        int _m_aquaticId = int(uint(_m_camInt.w) >> 16u);",
+                "        if (_m_blkId <= 0 || _m_blkId == _m_aquaticId) {",
+                "            _m_blkId = int(_m_extraFloat0.y + 0.5);",
+                "        }",
                 "    }",
                 "    _metality_mc_Entity = vec4(float(_m_blkId), (_m_blkId > 0) ? 1.0 : 0.0, 0.0, 0.0);",
                 "    vec3 _m_vWorld = _m_pos + _m_camPos_ftc.xyz;",
-                "    _metality_at_midBlock = vec4(((floor(_m_blockProbe) + 0.5) - _m_vWorld) * 64.0, clamp(_m_uv2.x / 240.0, 0.0, 1.0));",
+                "    _metality_at_midBlock = vec4(((floor(_m_blockProbe) + 0.5) - _m_vWorld) * 64.0, _m_emission);",
                 "    vaPosition = _m_pos;",
                 "    vaNormal = _m_nrm;",
                 "    vaColor = _m_col;",
@@ -1078,7 +1177,7 @@ public final class LegacyGlslPreprocessor {
             if ("(false)".equals(expr) || "(true)".equals(expr) || "false".equals(expr) || "true".equals(expr)) {
                 return expr;
             }
-            return "((" + expr + ") != 0)";
+            return "bool(" + expr + ")";
         }
         if ("vec2".equals(uType) && ("eyeBrightness".equals(uName) || "eyeBrightnessSmooth".equals(uName) || "atlasSize".equals(uName))) {
             return "vec2(" + expr + ")";

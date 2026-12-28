@@ -1,6 +1,7 @@
 package dev.metality.mc263.mixin;
 
 import dev.metality.mc263.shader.Mc263EntityShadowRecorder;
+import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.mc263.shader.Mc263ShaderRuntime;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
@@ -40,7 +41,7 @@ public abstract class LevelExtractorMixin {
             LevelRenderState levelRenderState,
             CallbackInfo ci
     ) {
-        if (!Mc263ShaderRuntime.isApertureWorldShaderActive() || camera == null || camera.isDetached()) {
+        if ((!Mc263ShaderRuntime.isApertureWorldShaderActive() && !Mc263IrisBridge.isLegacyIrisActive()) || camera == null || camera.isDetached()) {
             Mc263EntityShadowRecorder.setFirstPersonPlayerState(null);
             return;
         }

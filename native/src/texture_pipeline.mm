@@ -184,6 +184,7 @@ MTLPixelFormat map_pixel_format(MetalityPixelFormat fmt) {
             return MTLPixelFormatR8Sint;
         case METALITY_FORMAT_R32_SINT:
             return MTLPixelFormatR32Sint;
+        case METALITY_FORMAT_RGBA32_UINT: return MTLPixelFormatRGBA32Uint;
         case METALITY_FORMAT_RGBA32_FLOAT:
             return MTLPixelFormatRGBA32Float;
         case METALITY_FORMAT_RGBA16_SINT:
@@ -290,6 +291,7 @@ uint32_t bytes_per_pixel(MTLPixelFormat fmt) {
         case MTLPixelFormatRGBA16Float:
         case MTLPixelFormatRGBA16Sint:
             return 8u;
+        case MTLPixelFormatRGBA32Uint:
         case MTLPixelFormatRGBA32Float:
             return 16u;
         default:
@@ -299,6 +301,7 @@ uint32_t bytes_per_pixel(MTLPixelFormat fmt) {
 
 MetalityPixelFormat reverse_map_pixel_format(MTLPixelFormat fmt) {
     switch (fmt) {
+        case MTLPixelFormatRGBA32Uint:      return METALITY_FORMAT_RGBA32_UINT;
         case MTLPixelFormatRGBA32Float:     return METALITY_FORMAT_RGBA32_FLOAT;
         case MTLPixelFormatRGBA16Float:     return METALITY_FORMAT_RGBA16_FLOAT;
         case MTLPixelFormatRGBA16Sint:      return METALITY_FORMAT_RGBA16_SINT;

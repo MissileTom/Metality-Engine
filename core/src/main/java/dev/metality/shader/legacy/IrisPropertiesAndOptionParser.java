@@ -44,6 +44,7 @@ public final class IrisPropertiesAndOptionParser {
     ) {}
 
     public record IrisPackConfig(
+            String worldPrefix,
             Map<String, Boolean> programEnabled,
             Map<String, Float> programScale,
             Map<Integer, BufferSizeSpec> colortexSizes,
@@ -63,7 +64,8 @@ public final class IrisPropertiesAndOptionParser {
             boolean shadowCullingReversed,
             boolean supportsColorCorrection,
             List<CustomUniformDecl> customExpressions,
-            Map<String, Integer> blockIdMap
+            Map<String, Integer> blockIdMap,
+            Map<String, Integer> itemIdMap
     ) {}
 
     public record ParsedMetadata(
@@ -77,13 +79,13 @@ public final class IrisPropertiesAndOptionParser {
     ) {}
 
     private static final Pattern DEFINE_OPTION_PATTERN = Pattern.compile(
-            "^\\s*#define\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+([^/\\r\\n]+?)\\s*//\\s*\\[(.*?)\\]\\s*$"
+            "^\\s*#define\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+([^/\\r\\n]+?)\\s*//\\s*\\[([^\\]]*)\\].*$"
     );
     private static final Pattern DEFINE_TOGGLE_PATTERN = Pattern.compile(
             "^\\s*(//\\s*)?#define\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?://.*)?$"
     );
     private static final Pattern CONST_OPTION_PATTERN = Pattern.compile(
-            "^\\s*const\\s+(?:int|float|bool)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([^;]+);\\s*//\\s*\\[(.*?)\\]\\s*$"
+            "^\\s*const\\s+(?:int|float|bool)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([^;]+);\\s*//\\s*\\[([^\\]]*)\\].*$"
     );
     private static final Pattern PROPS_CUSTOM_DECL = Pattern.compile(
             "^(variable|uniform)\\.([A-Za-z0-9_]+)\\.([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.+)$"
@@ -92,6 +94,12 @@ public final class IrisPropertiesAndOptionParser {
     private IrisPropertiesAndOptionParser() {}
 
     public static ParsedMetadata parse(ShaderPackArchive archive, Map<String, String> overrides) {
+        return parse(archive, overrides, 0);
+    }
+
+    public static ParsedMetadata parse(ShaderPackArchive archive, Map<String, String> overrides, int dimension) {
+        if (dimension < -1 || dimension > 1) throw new IllegalArgumentException("Invalid vanilla dimension");
+        String worldPrefix = "world" + dimension + "/";
         Map<String, String> safeOverrides = overrides != null ? overrides : Map.of();
 
         String rawPropsText = archive.readString("shaders/shaders.properties").orElse("");
@@ -156,9 +164,10 @@ public final class IrisPropertiesAndOptionParser {
                     discovered.putIfAbsent(name, new OptionDraft(name, def, allowed, OptionKind.CONST));
                     continue;
                 }
-                if (ln.contains("//#define ") || (ln.trim().startsWith("#define ") && i > 0 && lines[i - 1].contains("["))) {
+                if (ln.contains("//#define ") || ln.stripLeading().startsWith("#define ")) {
                     Matcher tm = DEFINE_TOGGLE_PATTERN.matcher(ln);
-                    if (tm.matches()) {
+                    if (tm.matches() && (tm.group(1) != null || safeOverrides.containsKey(tm.group(2))
+                            || (i > 0 && lines[i - 1].contains("[")))) {
                         boolean commentedOut = tm.group(1) != null;
                         String name = tm.group(2);
                         String def = commentedOut ? "0" : "1";
@@ -266,8 +275,8 @@ public final class IrisPropertiesAndOptionParser {
                 progKey = progKey.replace("..", ".");
                 boolean enabled = evalPropertyBool(val, baseMacros);
                 programEnabled.put(progKey, enabled);
-                if (progKey.startsWith("world0/")) {
-                    programEnabled.put(progKey.substring("world0/".length()), enabled);
+                if (progKey.startsWith(worldPrefix)) {
+                    programEnabled.put(progKey.substring(worldPrefix.length()), enabled);
                 }
             } else if (key.startsWith("scale.")) {
                 String progKey = key.substring("scale.".length()).trim();
@@ -346,6 +355,7 @@ public final class IrisPropertiesAndOptionParser {
         Map<String, Integer> blockIdMap = parseBlockProperties(archive);
 
         IrisPackConfig config = new IrisPackConfig(
+                worldPrefix,
                 Collections.unmodifiableMap(programEnabled),
                 Collections.unmodifiableMap(programScale),
                 Collections.unmodifiableMap(colortexSizes),
@@ -365,7 +375,8 @@ public final class IrisPropertiesAndOptionParser {
                 shadowCullingReversed,
                 supportsColorCorrection,
                 Collections.unmodifiableList(customExpressions),
-                Collections.unmodifiableMap(blockIdMap)
+                Collections.unmodifiableMap(blockIdMap),
+                parseItemProperties(archive, effectiveDefines, optionKinds)
         );
 
         return new ParsedMetadata(
@@ -377,6 +388,30 @@ public final class IrisPropertiesAndOptionParser {
                 Collections.unmodifiableMap(optionKinds),
                 config
         );
+    }
+
+    private static Map<String, Integer> parseItemProperties(ShaderPackArchive archive,
+            Map<String, String> defines, Map<String, OptionKind> kinds) {
+        String raw = archive.readString("shaders/item.properties").orElse("");
+        String active = IrisGlslPreprocessorEvaluator.preprocessProperties(
+                unfoldToNewlines(unfoldPropertyLines(raw)), defines, kinds);
+        Map<String, Integer> ids = new LinkedHashMap<>();
+        for (String line : active.lines().toList()) {
+            String entry = line.trim();
+            int eq = entry.indexOf('=');
+            if (!entry.startsWith("item.") || eq < 6) continue;
+            int id;
+            try {
+                id = Integer.parseInt(entry.substring(5, eq).trim());
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            for (String name : entry.substring(eq + 1).trim().split("\\s+")) {
+                if (name.startsWith("#") || name.startsWith("//")) break;
+                if (!name.isEmpty()) ids.put(name.contains(":") ? name : "minecraft:" + name, id);
+            }
+        }
+        return Map.copyOf(ids);
     }
 
     private static Map<String, Integer> parseBlockProperties(ShaderPackArchive archive) {

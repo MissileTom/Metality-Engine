@@ -54,9 +54,7 @@ public abstract class ModelBlockRendererMixin {
         BakedQuad remapped = ConnectedGlassEngine.remapGlassQuad(level, state, pos, quad);
         if (remapped != quad) {
             int tintIndex = remapped.materialInfo().tintIndex();
-            if (tintIndex != -1) {
-                this.quadInstance.multiplyColor(this.getTintColor(level, state, pos, tintIndex));
-            }
+            this.quadInstance.setColor(tintIndex == -1 ? -1 : this.getTintColor(level, state, pos, tintIndex));
             output.put(x, y, z, remapped, this.quadInstance);
             ci.cancel();
         }

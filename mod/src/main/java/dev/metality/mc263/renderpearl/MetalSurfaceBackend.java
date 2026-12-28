@@ -74,6 +74,11 @@ public final class MetalSurfaceBackend implements GpuSurfaceBackend {
     }
 
     @Override
+    public boolean isDXGI() {
+        return false;
+    }
+
+    @Override
     public boolean isSuboptimal() {
         return false;
     }

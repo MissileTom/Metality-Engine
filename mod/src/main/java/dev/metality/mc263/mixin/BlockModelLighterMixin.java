@@ -1,6 +1,9 @@
 package dev.metality.mc263.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.QuadInstance;
+import dev.metality.mc263.shader.IrisCornerLight;
 import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.mc263.shader.Mc263ShaderRuntime;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
@@ -42,8 +45,10 @@ public abstract class BlockModelLighterMixin {
             Direction direction,
             CallbackInfoReturnable<Float> cir
     ) {
-        if (Mc263ShaderRuntime.isDisableShadeActive() || Mc263IrisBridge.isOldLightingDisabled()) {
+        if (Mc263ShaderRuntime.isDisableShadeActive()) {
             cir.setReturnValue(1.0f);
+        } else if (Mc263IrisBridge.isOldLightingDisabled()) {
+            cir.setReturnValue(cardinalLighting.up());
         }
     }
 
@@ -62,21 +67,15 @@ public abstract class BlockModelLighterMixin {
         }
     }
 
-    @Inject(method = "prepareQuadAmbientOcclusion", at = @At("RETURN"))
-    private void metality$separateAoToAlpha(
-            BlockAndTintGetter level,
-            BlockState state,
-            BlockPos pos,
-            BakedQuad quad,
-            QuadInstance instance,
-            CallbackInfo ci
-    ) {
-        if (!Mc263ShaderRuntime.isDisableShadeActive() && Mc263IrisBridge.isSeparateAoActive()) {
-            for (int i = 0; i < 4; i++) {
-                int c = instance.getColor(i);
-                int ao = (c >>> 16) & 0xFF;
-                instance.setColor(i, (ao << 24) | 0x00FFFFFF);
-            }
+    @WrapOperation(method = "prepareQuadAmbientOcclusion",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/util/LightCoordsUtil;smoothBlend(IIII)I"),
+            require = 8)
+    private int metality$legacyCornerLight(int a, int b, int c, int d, Operation<Integer> original) {
+        if (!Mc263IrisBridge.isLegacyIrisActive()) {
+            return original.call(a, b, c, d);
         }
+        return IrisCornerLight.blend(a, b, c, d);
     }
+
+    // 26.4 stores AO in per-vertex brightness, independently of the shared quad tint.
 }

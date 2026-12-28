@@ -14,6 +14,8 @@ import dev.metality.shader.legacy.LegacyGlslPreprocessor.PreprocessResult;
 import dev.metality.shader.legacy.LegacyGlslPreprocessor.SamplerBindingSpec;
 import dev.metality.spi.GlslSpirvTranspilerSpi;
 import dev.metality.spi.GlslSpirvTranspilerSpi.ShaderStage;
+import dev.metality.spi.GlslSpirvTranspilerSpi.TranspiledMsl;
+import java.util.function.Supplier;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -128,6 +130,84 @@ public final class LegacyIrisPackLoader {
 
     private LegacyIrisPackLoader() {}
 
+    private static PreparedPass prepare(ShaderPackArchive archive,
+                                        IrisPropertiesAndOptionParser.ParsedMetadata meta,
+                                        IrisExpressionEvaluator exprEval, ProgramPassSpec spec) {
+        var packConfig = meta.packConfig();
+        boolean isShadow = spec.stageKind == MetalityFFM.IRIS_STAGE_SHADOW;
+        float alphaRef = isShadow
+                ? Math.max(0.05f, resolveAlphaThreshold(packConfig, "shadow"))
+                : resolveAlphaThreshold(packConfig, spec.name);
+        String progDefine = programDefineFor(spec.name);
+        boolean isTerrainOrWater = isTerrainOrAlphaTestedGbuffer(spec.name, spec.gbufferSlot);
+
+        var varyings = new LegacyGlslPreprocessor.VaryingLocationTable();
+        String vsInput = spec.vertexPath != null ? spec.vertexPath
+                : syntheticVshPath(spec.passKind != PassKind.FULLSCREEN);
+
+        PreprocessResult vsSolid = preprocessStage(
+                archive, spec.vertexPath,
+                spec.passKind != PassKind.FULLSCREEN ? DEFAULT_GBUFFER_VSH : DEFAULT_FULLSCREEN_VSH,
+                ShaderStage.VERTEX, meta, exprEval, progDefine, spec.passKind,
+                (isShadow || (isTerrainOrWater && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT)),
+                isShadow ? -1.0f : alphaRef, varyings,
+                spec.passKind != PassKind.FULLSCREEN ? vsInput : "<builtin_fullscreen_vsh>"
+        );
+        PreprocessResult fsSolid = LegacyGlslPreprocessor.preprocess(
+                archive, spec.fragmentPath, ShaderStage.FRAGMENT,
+                meta.effectiveDefines(), meta.optionKinds(), exprEval,
+                progDefine, spec.passKind,
+                (isShadow || (isTerrainOrWater && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT)),
+                isShadow ? -1.0f : alphaRef, varyings
+        );
+
+        PreprocessResult vsCutout = null;
+        PreprocessResult fsCutout = null;
+        if ((isShadow || (isTerrainOrWater && (fsSolid.usesDiscard() || alphaRef >= 0.0f)
+                && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID
+                && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT))) {
+            var cutoutVars = new LegacyGlslPreprocessor.VaryingLocationTable();
+            vsCutout = preprocessStage(
+                    archive, spec.vertexPath, DEFAULT_GBUFFER_VSH,
+                    ShaderStage.VERTEX, meta, exprEval, progDefine, spec.passKind,
+                    false, alphaRef, cutoutVars, "<builtin_gbuf_vsh>"
+            );
+            fsCutout = LegacyGlslPreprocessor.preprocess(
+                    archive, spec.fragmentPath, ShaderStage.FRAGMENT,
+                    meta.effectiveDefines(), meta.optionKinds(), exprEval,
+                    progDefine, spec.passKind, false, alphaRef, cutoutVars
+            );
+        }
+
+        return new PreparedPass(spec, varyings, vsSolid, fsSolid, vsCutout, fsCutout);
+    }
+
+    private record Translated(TranspiledMsl vertex, TranspiledMsl fragment) {}
+
+    private record PendingPass(PreparedPass pass, String label, boolean solidHsr,
+                               Supplier<Translated> solid, Supplier<Translated> cutout) {}
+
+    private static PendingPass schedule(PassWorkers workers, GlslSpirvTranspilerSpi spi, PreparedPass pp) {
+        var spec = pp.spec;
+        boolean shadow = spec.stageKind == MetalityFFM.IRIS_STAGE_SHADOW;
+        boolean gbuffer = spec.stageKind == MetalityFFM.IRIS_STAGE_GBUFFER;
+        boolean hsr = shadow || spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID
+                || (gbuffer && pp.fsCutout != null) || (!gbuffer && !pp.fsSolid.usesDiscard());
+        String label = hsr && (gbuffer || shadow) ? spec.name + "_solid" : spec.name;
+        var solid = translate(workers, spi, label, pp.vsSolid, pp.fsSolid, hsr);
+        var cutout = pp.fsCutout == null ? null
+                : translate(workers, spi, spec.name + "_cutout", pp.vsCutout, pp.fsCutout, false);
+        return new PendingPass(pp, label, hsr, solid, cutout);
+    }
+
+    private static Supplier<Translated> translate(PassWorkers workers, GlslSpirvTranspilerSpi spi,
+                                                  String label, PreprocessResult vs, PreprocessResult fs,
+                                                  boolean solidHsr) {
+        return workers.translate(spi.supportsConcurrentTranslation(), () -> new Translated(
+                spi.transpileLegacyGlslToMsl(label + "_vs", ShaderStage.VERTEX, vs.preprocessedGlsl(), false, false),
+                spi.transpileLegacyGlslToMsl(label + "_fs", ShaderStage.FRAGMENT, fs.preprocessedGlsl(), solidHsr, false)));
+    }
+
     public static LoadedLegacyPack load(
             MetalGpuDevice gpuDevice,
             Path packRootOrZip,
@@ -136,9 +216,17 @@ public final class LegacyIrisPackLoader {
             float internalScale,
             Map<String, String> optionOverrides
     ) {
-        try (ShaderPackArchive archive = ShaderPackArchive.open(packRootOrZip)) {
+        return load(gpuDevice, packRootOrZip, width, height, internalScale, optionOverrides, 0);
+    }
+
+    public static LoadedLegacyPack load(
+            MetalGpuDevice gpuDevice, Path packRootOrZip, int width, int height,
+            float internalScale, Map<String, String> optionOverrides, int dimension
+    ) {
+        try (ShaderPackArchive archive = ShaderPackArchive.open(packRootOrZip);
+             PassWorkers workers = new PassWorkers(Math.min(4, Runtime.getRuntime().availableProcessors()))) {
             IrisPropertiesAndOptionParser.ParsedMetadata meta =
-                    IrisPropertiesAndOptionParser.parse(archive, optionOverrides);
+                    IrisPropertiesAndOptionParser.parse(archive, optionOverrides, dimension);
             IrisPropertiesAndOptionParser.IrisPackConfig packConfig = meta.packConfig();
             IrisExpressionEvaluator exprEval = new IrisExpressionEvaluator(packConfig.customExpressions());
 
@@ -167,69 +255,29 @@ public final class LegacyIrisPackLoader {
             boolean hasDeferredPass = discoveredPasses.stream()
                     .anyMatch(p -> p.stageKind == MetalityFFM.IRIS_STAGE_DEFERRED);
 
-            List<PreparedPass> preparedPasses = new ArrayList<>(discoveredPasses.size());
-            for (ProgramPassSpec spec : discoveredPasses) {
-                boolean isShadow = spec.stageKind == MetalityFFM.IRIS_STAGE_SHADOW;
-                boolean isGbuf = spec.stageKind == MetalityFFM.IRIS_STAGE_GBUFFER;
-                float alphaRef = isShadow
-                        ? Math.max(0.05f, resolveAlphaThreshold(packConfig, "shadow"))
-                        : resolveAlphaThreshold(packConfig, spec.name);
-                String progDefine = programDefineFor(spec.name);
-                boolean isTerrainOrWater = isTerrainOrAlphaTestedGbuffer(spec.name, spec.gbufferSlot);
-
-                var varyings = new LegacyGlslPreprocessor.VaryingLocationTable();
-                String vsInput = spec.vertexPath != null ? spec.vertexPath
-                        : syntheticVshPath(spec.passKind != PassKind.FULLSCREEN);
-
-                PreprocessResult vsSolid = preprocessStage(
-                        archive, spec.vertexPath,
-                        spec.passKind != PassKind.FULLSCREEN ? DEFAULT_GBUFFER_VSH : DEFAULT_FULLSCREEN_VSH,
-                        ShaderStage.VERTEX, meta, exprEval, progDefine, spec.passKind,
-                        (isShadow || (isTerrainOrWater && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT)),
-                        isShadow ? -1.0f : alphaRef, varyings,
-                        spec.passKind != PassKind.FULLSCREEN ? vsInput : "<builtin_fullscreen_vsh>"
-                );
-                PreprocessResult fsSolid = LegacyGlslPreprocessor.preprocess(
-                        archive, spec.fragmentPath, ShaderStage.FRAGMENT,
-                        meta.effectiveDefines(), meta.optionKinds(), exprEval,
-                        progDefine, spec.passKind,
-                        (isShadow || (isTerrainOrWater && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT)),
-                        isShadow ? -1.0f : alphaRef, varyings
-                );
-
-                for (PreprocessResult r : List.of(vsSolid, fsSolid)) {
+            long startNs = System.nanoTime();
+            var tasks = workers.submit(discoveredPasses, spec -> prepare(archive, meta, exprEval, spec));
+            List<PreparedPass> preparedPasses = new ArrayList<>(tasks.size());
+            // Directive precedence and varying locations must not depend on completion order.
+            for (var task : tasks) {
+                var pp = PassWorkers.result(task);
+                preparedPasses.add(pp);
+                for (PreprocessResult r : List.of(pp.vsSolid, pp.fsSolid)) {
                     if (r == null || r.directives() == null) continue;
                     ExtractedDirectives d = r.directives();
                     mergedColortexFormats.putAll(d.colortexFormats());
                     mergedColortexClear.putAll(d.colortexClear());
                     mergedColortexClearColors.putAll(d.colortexClearColors());
-                    mergedColortexMipmaps.putAll(d.colortexMipmaps());
+                    d.colortexMipmaps().forEach((index, enabled) ->
+                            mergedColortexMipmaps.merge(index, enabled, Boolean::logicalOr));
                     if (d.shadowMapResolution() != null) shadowRes = d.shadowMapResolution();
                     if (d.shadowDistance() != null) shadowDist = d.shadowDistance();
                     if (d.shadowMapBias() != null) shadowBias = d.shadowMapBias();
                     if (d.sunPathRotation() != null) sunPathRot = d.sunPathRotation();
                 }
 
-                PreprocessResult vsCutout = null;
-                PreprocessResult fsCutout = null;
-                if ((isShadow || (isTerrainOrWater && (fsSolid.usesDiscard() || alphaRef >= 0.0f)
-                        && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID
-                        && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT))) {
-                    var cutoutVars = new LegacyGlslPreprocessor.VaryingLocationTable();
-                    vsCutout = preprocessStage(
-                            archive, spec.vertexPath, DEFAULT_GBUFFER_VSH,
-                            ShaderStage.VERTEX, meta, exprEval, progDefine, spec.passKind,
-                            false, alphaRef, cutoutVars, "<builtin_gbuf_vsh>"
-                    );
-                    fsCutout = LegacyGlslPreprocessor.preprocess(
-                            archive, spec.fragmentPath, ShaderStage.FRAGMENT,
-                            meta.effectiveDefines(), meta.optionKinds(), exprEval,
-                            progDefine, spec.passKind, false, alphaRef, cutoutVars
-                    );
-                }
-
-                preparedPasses.add(new PreparedPass(spec, varyings, vsSolid, fsSolid, vsCutout, fsCutout));
             }
+            long preparedNs = System.nanoTime();
 
             // Phase B: Build TBDR RenderGraph (for telemetry + ActivePackInfo metrics)
             MemorySegment graph = ffm.graphCreate();
@@ -242,6 +290,7 @@ public final class LegacyIrisPackLoader {
             int inlinedSamplersTotal = 0;
             int relaxedFp16Total = 0;
             MemorySegment irisPackHandle = MemorySegment.NULL;
+            boolean transferred = false;
 
             try {
                 int shadowtexId = ffm.graphDeclareTexture(graph, "shadowtex0", MetalityFFM.FORMAT_DEPTH32_FLOAT, shadowRes, shadowRes, true);
@@ -300,7 +349,10 @@ public final class LegacyIrisPackLoader {
                         );
                         Set<String> uploadedStageTexKeys = uploadCustomPackTextures(gpuDevice, ffm, irisPackHandle, archive, packConfig);
 
-                        for (PreparedPass pp : preparedPasses) {
+                        // Native Metal library creation and registration stay on the render thread.
+                        var pending = preparedPasses.stream().map(pass -> schedule(workers, spi, pass)).toList();
+                        for (PendingPass job : pending) {
+                            PreparedPass pp = job.pass;
                             ProgramPassSpec spec = pp.spec;
                             boolean isShadow = spec.stageKind == MetalityFFM.IRIS_STAGE_SHADOW;
                             boolean isGbuf = spec.stageKind == MetalityFFM.IRIS_STAGE_GBUFFER;
@@ -312,21 +364,15 @@ public final class LegacyIrisPackLoader {
                             boolean flipTargets = !isGbuf && !isShadow && spec.stageKind != MetalityFFM.IRIS_STAGE_FINAL;
                             int flipMask = buildFlipTargetMask(packConfig, spec.name, rts, flipTargets);
 
-                            // If gbuffers_* uses discard/alphaRef and isn't explicitly _solid, keep discard active when not terrain_solid
-                            boolean useSolidHsr = isShadow
-                                    || (spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID)
-                                    || (isGbuf && pp.fsCutout != null)
-                                    || (!isGbuf && !pp.fsSolid.usesDiscard());
-
                             PassCompileStats st = compileAndRegisterPass(
-                                    gpuDevice, ffm, irisPackHandle, spi,
+                                    gpuDevice, ffm, irisPackHandle, job.solid,
                                     spec.stageKind,
                                     spec.name,
-                                    useSolidHsr && (isGbuf || isShadow) ? (spec.name + "_solid") : spec.name,
+                                    job.label,
                                     spec.gbufferSlot,
                                     pp.vsSolid, pp.fsSolid,
                                     rts, blendModes, disabledMask, vpScale, isShadow ? -1.0f : alphaRef,
-                                    flipMask, useSolidHsr, uploadedStageTexKeys,
+                                    flipMask, job.solidHsr, uploadedStageTexKeys,
                                     compiledHandles, passErrors
                             );
                             if (st.success) {
@@ -348,7 +394,7 @@ public final class LegacyIrisPackLoader {
                                 int[] cutoutBlends = buildBlendModes(packConfig, spec, cutoutRts);
                                 float cutAlpha = alphaRef >= 0.0f ? alphaRef : (isShadow ? 0.1f : 0.1f);
                                 PassCompileStats stCut = compileAndRegisterPass(
-                                        gpuDevice, ffm, irisPackHandle, spi,
+                                        gpuDevice, ffm, irisPackHandle, job.cutout,
                                         spec.stageKind,
                                         spec.name,
                                         spec.name + "_cutout",
@@ -372,6 +418,16 @@ public final class LegacyIrisPackLoader {
                     }
                 }
 
+                // Core-only metadata readers can run without a transpiler. When compilation
+                // is available, never publish a partial pipeline as an active pack.
+                if (spiOpt.isPresent() && (failedCount != 0 || compiledFinal == 0 || compiledGbuf == 0)) {
+                    throw new IllegalStateException("Incomplete legacy pipeline for " + archive.packDisplayName()
+                            + " (gbuffer=" + compiledGbuf + ", final=" + compiledFinal + ", failed=" + failedCount
+                            + "): " + String.join(", ", passErrors));
+                }
+
+                LOGGER.info("Legacy world{} preparation={}ms graph and compilation={}ms", dimension,
+                        (preparedNs - startNs) / 1_000_000L, (System.nanoTime() - preparedNs) / 1_000_000L);
                 int totalCompiledPsos = compiledGbuf + compiledDef + compiledComp + compiledFinal + compiledShadow;
                 LegacyIrisRuntimePack runtimePack = (irisPackHandle != null && !irisPackHandle.equals(MemorySegment.NULL))
                         ? new LegacyIrisRuntimePack(
@@ -416,10 +472,15 @@ public final class LegacyIrisPackLoader {
                         false,
                         ShaderPackFormat.LEGACY_IRIS_GLSL
                 );
-                return new LoadedLegacyPack(
+                var loaded = new LoadedLegacyPack(
                         info, meta.options(), meta.profiles(), composerParams, compiledHandles, runtimePack
                 );
+                transferred = true;
+                return loaded;
             } finally {
+                if (!transferred && irisPackHandle != null && !irisPackHandle.equals(MemorySegment.NULL)) {
+                    ffm.irisPackDestroy(irisPackHandle);
+                }
                 ffm.graphDestroy(graph);
             }
         } catch (IOException e) {
@@ -433,7 +494,7 @@ public final class LegacyIrisPackLoader {
             MetalGpuDevice gpuDevice,
             MetalityFFM ffm,
             MemorySegment irisPackHandle,
-            GlslSpirvTranspilerSpi spi,
+            Supplier<Translated> translation,
             int stageKind,
             String baseProgName,
             String label,
@@ -452,8 +513,9 @@ public final class LegacyIrisPackLoader {
             List<String> outErrors
     ) {
         try {
-            var vertMsl = spi.transpileLegacyGlslToMsl(label + "_vs", ShaderStage.VERTEX, vsPre.preprocessedGlsl(), false, false);
-            var fragMsl = spi.transpileLegacyGlslToMsl(label + "_fs", ShaderStage.FRAGMENT, fsPre.preprocessedGlsl(), solidHsr, false);
+            var translated = translation.get();
+            var vertMsl = translated.vertex;
+            var fragMsl = translated.fragment;
 
             long vLib = gpuDevice.compileMslLibrary(label + "_vs", vertMsl.mslSource(), true);
             outLibHandles.add(vLib);
@@ -461,7 +523,8 @@ public final class LegacyIrisPackLoader {
             outLibHandles.add(fLib);
 
             List<IrisSamplerBinding> samplers = mergeStageSamplers(
-                    stageKind, baseProgName, vsPre.samplerBindings(), fsPre.samplerBindings(), uploadedStageTexKeys
+                    stageKind, baseProgName, vsPre.samplerBindings(), fsPre.samplerBindings(), uploadedStageTexKeys,
+                    fsPre.directives().colortexMipmaps()
             );
             String regErr = ffm.irisPackRegisterPass(
                     gpuDevice.nativeContext(), irisPackHandle,
@@ -489,30 +552,32 @@ public final class LegacyIrisPackLoader {
             String baseProgName,
             List<SamplerBindingSpec> vsSamplers,
             List<SamplerBindingSpec> fsSamplers,
-            Set<String> uploadedStageTexKeys
+            Set<String> uploadedStageTexKeys,
+            Map<Integer, Boolean> passMipmaps
     ) {
         List<IrisSamplerBinding> out = new ArrayList<>();
         if (vsSamplers != null) {
             for (SamplerBindingSpec s : vsSamplers) {
                 int flags = (s.isShadowCompare() ? 1 : 0) | 2; // bit 1: vertex stage
-                out.add(toBinding(stageKind, baseProgName, s, flags, uploadedStageTexKeys));
+                out.add(toBinding(stageKind, baseProgName, s, flags, uploadedStageTexKeys, passMipmaps));
             }
         }
         if (fsSamplers != null) {
             for (SamplerBindingSpec s : fsSamplers) {
                 int flags = (s.isShadowCompare() ? 1 : 0) | 4; // bit 2: fragment stage
-                out.add(toBinding(stageKind, baseProgName, s, flags, uploadedStageTexKeys));
+                out.add(toBinding(stageKind, baseProgName, s, flags, uploadedStageTexKeys, passMipmaps));
             }
         }
         return out;
     }
 
-    private static IrisSamplerBinding toBinding(
+    static IrisSamplerBinding toBinding(
             int stageKind,
             String baseProgName,
             SamplerBindingSpec s,
             int flags,
-            Set<String> uploadedStageTexKeys
+            Set<String> uploadedStageTexKeys,
+            Map<Integer, Boolean> passMipmaps
     ) {
         String n = s.canonicalName();
         if (uploadedStageTexKeys != null && !uploadedStageTexKeys.isEmpty()) {
@@ -522,7 +587,10 @@ public final class LegacyIrisPackLoader {
             }
         }
         if (n.startsWith("colortex")) {
-            return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_COLORTEX, parseTrailingInt(n, "colortex", 0), flags, null);
+            int index = parseTrailingInt(n, "colortex", 0);
+            // A texture can own a mip chain for composite but be base-only in water.
+            if (!passMipmaps.getOrDefault(index, false)) flags |= 8;
+            return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_COLORTEX, index, flags, null);
         }
         if (n.startsWith("depthtex")) {
             return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_DEPTHTEX, parseTrailingInt(n, "depthtex", 0), flags, null);
@@ -743,7 +811,7 @@ public final class LegacyIrisPackLoader {
     ) {
         if (!defaultFlip || rts == null) return 0;
         Map<Integer, Boolean> progFlips = cfg.bufferFlips().get(progName);
-        if (progFlips == null) progFlips = cfg.bufferFlips().get("world0/" + progName);
+        if (progFlips == null) progFlips = cfg.bufferFlips().get(cfg.worldPrefix() + progName);
         int mask = 0;
         for (int i = 0; i < rts.length && i < 8; ++i) {
             Boolean explicit = progFlips != null ? progFlips.get(rts[i]) : null;
@@ -764,13 +832,17 @@ public final class LegacyIrisPackLoader {
             boolean repeatWrap,
             boolean linearFilter
     ) {
-        Optional<byte[]> bytesOpt = archive.readBytes(assetPath);
-        if (bytesOpt.isEmpty()) {
+        // Resource locations and raw texture declarations have different resolvers.
+        if (assetPath.contains(":") || !assetPath.toLowerCase(Locale.ROOT).endsWith(".png")) {
+            LOGGER.warn("Unresolved non-PNG or external Iris texture {} ({})", name, assetPath);
             return false;
         }
+        String label = name + " (" + assetPath + ")";
+        byte[] bytes = archive.readBytes(assetPath).orElseThrow(
+                () -> new IllegalStateException("Missing Iris texture " + label));
         try {
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytesOpt.get()));
-            if (img == null) return false;
+            BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
+            if (img == null) throw new IllegalStateException("Invalid Iris texture " + label);
             int w = img.getWidth();
             int h = img.getHeight();
             int[] argb = img.getRGB(0, 0, w, h, null, 0, w);
@@ -783,9 +855,13 @@ public final class LegacyIrisPackLoader {
                 rgba[off + 2] = (byte) (p & 0xFF);
                 rgba[off + 3] = (byte) ((p >>> 24) & 0xFF);
             }
-            return ffm.irisPackUploadCustomTexture(gpuDevice.nativeContext(), pack, name, w, h, rgba, repeatWrap, linearFilter);
-        } catch (Throwable ignored) {
-            return false;
+            if (!ffm.irisPackUploadCustomTexture(gpuDevice.nativeContext(), pack, name, w, h, rgba, repeatWrap, linearFilter)) {
+                throw new IllegalStateException("Failed to upload Iris texture " + label);
+            }
+            LOGGER.debug("Uploaded Iris texture {} {}x{}", label, w, h);
+            return true;
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to decode Iris texture " + label, ex);
         }
     }
 
@@ -795,11 +871,11 @@ public final class LegacyIrisPackLoader {
     ) {
         List<ProgramPassSpec> out = new ArrayList<>();
 
-        findShaderFile(archive, "shadow.fsh").ifPresent(fsh -> {
+        findShaderFile(archive, cfg, "shadow.fsh").ifPresent(fsh -> {
             if (isProgramEnabled(cfg, "shadow")) {
                 out.add(new ProgramPassSpec(
                         "shadow", MetalityFFM.IRIS_STAGE_SHADOW, -1, PassKind.SHADOW,
-                        findShaderFile(archive, "shadow.vsh").orElse(null), fsh
+                        findShaderFile(archive, cfg, "shadow.vsh").orElse(null), fsh
                 ));
             }
         });
@@ -808,14 +884,14 @@ public final class LegacyIrisPackLoader {
             String prog = entry.getKey();
             int slot = entry.getValue();
             if (!isProgramEnabled(cfg, prog)) continue;
-            Optional<String> fsh = findShaderFile(archive, prog + ".fsh");
+            Optional<String> fsh = findShaderFile(archive, cfg, prog + ".fsh");
             if (fsh.isPresent()) {
                 PassKind kind = isTerrainOrAlphaTestedGbuffer(prog, slot)
                         ? PassKind.GBUFFER_TERRAIN
                         : PassKind.GBUFFER_GENERAL;
                 out.add(new ProgramPassSpec(
                         prog, MetalityFFM.IRIS_STAGE_GBUFFER, slot, kind,
-                        findShaderFile(archive, prog + ".vsh").orElse(null), fsh.get()
+                        findShaderFile(archive, cfg, prog + ".vsh").orElse(null), fsh.get()
                 ));
             }
         }
@@ -824,9 +900,9 @@ public final class LegacyIrisPackLoader {
         addNumberedPasses(archive, cfg, "composite", MetalityFFM.IRIS_STAGE_COMPOSITE, out);
 
         if (isProgramEnabled(cfg, "final")) {
-            findShaderFile(archive, "final.fsh").ifPresent(fsh -> out.add(new ProgramPassSpec(
+            findShaderFile(archive, cfg, "final.fsh").ifPresent(fsh -> out.add(new ProgramPassSpec(
                     "final", MetalityFFM.IRIS_STAGE_FINAL, -1, PassKind.FULLSCREEN,
-                    findShaderFile(archive, "final.vsh").orElse(null), fsh
+                    findShaderFile(archive, cfg, "final.vsh").orElse(null), fsh
             )));
         }
         return out;
@@ -842,11 +918,11 @@ public final class LegacyIrisPackLoader {
         for (int i = 0; i <= 99; ++i) {
             String prog = (i == 0) ? baseName : (baseName + i);
             if (!isProgramEnabled(cfg, prog)) continue;
-            Optional<String> fsh = findShaderFile(archive, prog + ".fsh");
+            Optional<String> fsh = findShaderFile(archive, cfg, prog + ".fsh");
             if (fsh.isPresent()) {
                 out.add(new ProgramPassSpec(
                         prog, stageKind, -1, PassKind.FULLSCREEN,
-                        findShaderFile(archive, prog + ".vsh").orElse(null), fsh.get()
+                        findShaderFile(archive, cfg, prog + ".vsh").orElse(null), fsh.get()
                 ));
             }
         }
@@ -855,7 +931,7 @@ public final class LegacyIrisPackLoader {
     private static boolean isProgramEnabled(IrisPropertiesAndOptionParser.IrisPackConfig cfg, String prog) {
         Boolean b = cfg.programEnabled().get(prog);
         if (b != null) return b;
-        Boolean w0 = cfg.programEnabled().get("world0/" + prog);
+        Boolean w0 = cfg.programEnabled().get(cfg.worldPrefix() + prog);
         return w0 == null || w0;
     }
 
@@ -887,7 +963,7 @@ public final class LegacyIrisPackLoader {
     ) {
         Integer progBlend = cfg.programBlendModes().get(spec.name);
         if (progBlend == null) {
-            progBlend = cfg.programBlendModes().get("world0/" + spec.name);
+            progBlend = cfg.programBlendModes().get(cfg.worldPrefix() + spec.name);
         }
         int defaultMode;
         if (progBlend != null) {
@@ -919,12 +995,12 @@ public final class LegacyIrisPackLoader {
     ) {
         int mask = 0;
         boolean hasExplicitBlend = cfg.programBlendModes().containsKey(progName)
-                || cfg.programBlendModes().containsKey("world0/" + progName);
+                || cfg.programBlendModes().containsKey(cfg.worldPrefix() + progName);
         if (hasExplicitBlend) {
             mask |= 0x80000000;
         }
         Set<Integer> disabled = cfg.disabledColorBlendTargets().get(progName);
-        if (disabled == null) disabled = cfg.disabledColorBlendTargets().get("world0/" + progName);
+        if (disabled == null) disabled = cfg.disabledColorBlendTargets().get(cfg.worldPrefix() + progName);
         if (disabled == null || disabled.isEmpty()) return mask;
         for (int i = 0; i < rts.length && i < 8; ++i) {
             if (disabled.contains(rts[i])) {
@@ -936,18 +1012,19 @@ public final class LegacyIrisPackLoader {
 
     private static float resolveProgramScale(IrisPropertiesAndOptionParser.IrisPackConfig cfg, String progName) {
         Float sc = cfg.programScale().get(progName);
-        if (sc == null) sc = cfg.programScale().get("world0/" + progName);
+        if (sc == null) sc = cfg.programScale().get(cfg.worldPrefix() + progName);
         return sc != null ? sc : 1.0f;
     }
 
     private static float resolveAlphaThreshold(IrisPropertiesAndOptionParser.IrisPackConfig cfg, String progName) {
         Float t = cfg.alphaTestThresholds().get(progName);
-        if (t == null) t = cfg.alphaTestThresholds().get("world0/" + progName);
+        if (t == null) t = cfg.alphaTestThresholds().get(cfg.worldPrefix() + progName);
         if (t != null) return t;
         if ("gbuffers_terrain_solid".equals(progName)) return -1.0f;
         if ("gbuffers_terrain_cutout".equals(progName) || "gbuffers_terrain".equals(progName)
                 || "gbuffers_textured".equals(progName) || "gbuffers_textured_lit".equals(progName)
                 || "gbuffers_entities".equals(progName) || "gbuffers_block".equals(progName)
+                || "gbuffers_hand".equals(progName) || "gbuffers_hand_water".equals(progName)
                 || "gbuffers_water".equals(progName) || "gbuffers_weather".equals(progName)) {
             return 0.1f;
         }
@@ -985,15 +1062,11 @@ public final class LegacyIrisPackLoader {
         }
     }
 
-    private static Optional<String> findShaderFile(ShaderPackArchive archive, String fileName) {
-        String rootPath = "shaders/" + fileName;
-        if (archive.exists(rootPath)) {
-            return Optional.of(rootPath);
-        }
-        String world0Path = "shaders/world0/" + fileName;
-        if (archive.exists(world0Path)) {
-            return Optional.of(world0Path);
-        }
-        return Optional.empty();
+    static Optional<String> findShaderFile(ShaderPackArchive archive,
+            IrisPropertiesAndOptionParser.IrisPackConfig cfg, String fileName) {
+        String local = "shaders/" + cfg.worldPrefix() + fileName;
+        if (archive.exists(local)) return Optional.of(local);
+        String root = "shaders/" + fileName;
+        return archive.exists(root) ? Optional.of(root) : Optional.empty();
     }
 }

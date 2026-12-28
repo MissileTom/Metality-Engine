@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -66,6 +68,7 @@ MTLPixelFormat iris_pixel_format(MetalityPixelFormat fmt) {
         case METALITY_FORMAT_R8_UNORM:      return MTLPixelFormatR8Unorm;
         case METALITY_FORMAT_R8_SINT:       return MTLPixelFormatR8Sint;
         case METALITY_FORMAT_R32_SINT:      return MTLPixelFormatR32Sint;
+        case METALITY_FORMAT_RGBA32_UINT: return MTLPixelFormatRGBA32Uint;
         case METALITY_FORMAT_RGBA32_FLOAT:  return MTLPixelFormatRGBA32Float;
         case METALITY_FORMAT_RGBA16_SINT:   return MTLPixelFormatRGBA16Sint;
         case METALITY_FORMAT_RGBA8_SNORM:   return MTLPixelFormatRGBA8Snorm;
@@ -219,6 +222,9 @@ struct CustomUploadedTex {
 } // namespace
 
 struct MetalityIrisPackImpl {
+    bool audit_enabled = std::getenv("METALITY_IRIS_AUDIT") != nullptr;
+    unsigned audit_frame = 0;
+    bool audit = false;
     id<MTLDevice> device = nil;
     uint32_t screen_w = 1280;
     uint32_t screen_h = 720;
@@ -240,6 +246,7 @@ struct MetalityIrisPackImpl {
     uint32_t depth_h = 0;
 
     id<MTLSamplerState> samp_linear_clamp = nil;
+    id<MTLSamplerState> samp_linear_base = nil;
     id<MTLSamplerState> samp_linear_repeat = nil;
     id<MTLSamplerState> samp_nearest_clamp = nil;
     id<MTLSamplerState> samp_shadow_cmp = nil;
@@ -565,10 +572,52 @@ IrisPassRecord* resolve_gbuffer_pass(MetalityIrisPackImpl* p, int32_t slot, bool
     return nullptr;
 }
 
+// Opt-in diagnostic. Capture the same normalized sky, wall, water and foreground
+// points after each stage without waiting on the render thread.
+void audit_points(MetalityContext* ctx, const std::string& name, bool depth,
+                  unsigned attachment, id<MTLTexture> tex) {
+    if (!tex || tex.framebufferOnly || tex.sampleCount != 1 || tex.storageMode == MTLStorageModeMemoryless) return;
+    constexpr NSUInteger pitch = 256;
+    id<MTLBuffer> samples = [ctx->device newBufferWithLength:4 * pitch options:MTLResourceStorageModeShared];
+    if (!samples) return;
+    std::memset(samples.contents, 0, 4 * pitch);
+    id<MTLBlitCommandEncoder> blit = [ctx->active_command_buffer blitCommandEncoder];
+    if (!blit) return;
+    // Offscreen Iris textures use bottom-left coordinates before presentation.
+    const NSUInteger rows[] = {1199, 809, 477, 179};
+    for (NSUInteger i = 0; i < 4; ++i) {
+        [blit copyFromTexture:tex sourceSlice:0 sourceLevel:0
+                 sourceOrigin:MTLOriginMake(tex.width / 2, tex.height * rows[i] / 1440, 0)
+                   sourceSize:MTLSizeMake(1, 1, 1) toBuffer:samples destinationOffset:i * pitch
+        destinationBytesPerRow:pitch destinationBytesPerImage:pitch];
+    }
+    [blit endEncoding];
+    const std::string label(name);
+    const unsigned fmt = static_cast<unsigned>(tex.pixelFormat);
+    [ctx->active_command_buffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+        if (cb.status != MTLCommandBufferStatusCompleted) {
+            fprintf(stderr, "GPU readback failed %s: %s\n", label.c_str(), cb.error.localizedDescription.UTF8String);
+            return;
+        }
+        const auto* data = static_cast<const unsigned char*>(samples.contents);
+        std::string result;
+        for (unsigned i = 0; i < 4; ++i) {
+            char hex[3];
+            result += ' ';
+            for (unsigned j = 0; j < 16; ++j) {
+                snprintf(hex, sizeof(hex), "%02x", data[i * pitch + j]);
+                result += hex;
+            }
+        }
+        fprintf(stderr, "GPU %s %s=%u format=%u%s\n", label.c_str(), depth ? "depth" : "output",
+                attachment, fmt, result.c_str());
+    }];
+}
+
 void bind_iris_pass_samplers(
     MetalityIrisPackImpl* p,
     id<MTLRenderCommandEncoder> enc,
-    const std::vector<SamplerBindingRecord>& samplers,
+    const IrisPassRecord& pass,
     id<MTLTexture> gtexture,
     id<MTLSamplerState> gtex_samp,
     id<MTLTexture> lightmap,
@@ -576,7 +625,12 @@ void bind_iris_pass_samplers(
     id<MTLTexture> overlay_tex,
     const id<MTLTexture>* snapshot_colortex
 ) {
-    for (const auto& sb : samplers) {
+    if (p->audit) {
+        fprintf(stderr, "IRIS bind %s slot=%d targets=", pass.name.c_str(), pass.gbuffer_slot);
+        for (int rt : pass.render_targets) fprintf(stderr, "%d,", rt);
+        fprintf(stderr, "\n");
+    }
+    for (const auto& sb : pass.samplers) {
         id<MTLTexture> tex = p->fallback_black;
         id<MTLSamplerState> samp = p->samp_linear_clamp;
         switch (sb.kind) {
@@ -585,6 +639,8 @@ void bind_iris_pass_samplers(
                 if (ci < kMaxColortex) {
                     id<MTLTexture> cand = snapshot_colortex ? snapshot_colortex[ci] : p->colortex[ci].tex[p->colortex[ci].flipped];
                     if (cand) tex = cand;
+                    // Mip availability belongs to the reading pass, not to the texture.
+                    if (sb.flags & 8u) samp = p->samp_linear_base;
                 }
                 break;
             }
@@ -643,6 +699,15 @@ void bind_iris_pass_samplers(
                 break;
             }
             default: break;
+        }
+        if (p->audit && (!tex || tex == p->fallback_black || tex == p->fallback_normal ||
+                         tex == p->fallback_white || tex == p->fallback_noise || tex == p->fallback_depth)) {
+            fprintf(stderr, "IRIS fallback %s slot=%u kind=%u index=%u name=%s\n",
+                    pass.name.c_str(), sb.slot, sb.kind, sb.index, sb.custom_name.c_str());
+        }
+        if (p->audit && pass.gbuffer_slot == 10) {
+            fprintf(stderr, "IRIS water slot=%u kind=%u index=%u levels=%lu base=%d\n",
+                    sb.slot, sb.kind, sb.index, (unsigned long)tex.mipmapLevelCount, samp == p->samp_linear_base);
         }
         const bool bind_vs = ((sb.flags & 6u) == 0u) || ((sb.flags & 2u) != 0u);
         const bool bind_fs = ((sb.flags & 6u) == 0u) || ((sb.flags & 4u) != 0u);
@@ -788,7 +853,7 @@ void run_fullscreen_pass(
     [enc setFragmentBytes:&du length:sizeof(du) atIndex:1];
 
     bind_iris_pass_samplers(
-            p, enc, rec.samplers,
+            p, enc, rec,
             p->fallback_white, p->samp_linear_clamp,
             p->fallback_white, p->samp_linear_clamp,
             p->fallback_normal, snapshot_reads
@@ -796,6 +861,12 @@ void run_fullscreen_pass(
 
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc endEncoding];
+    if (p->audit) {
+        audit_points(ctx, rec.name, true, 0, p->depthtex[0]);
+        for (unsigned i = 0; i < kMaxRenderTargets; ++i) {
+            audit_points(ctx, rec.name, false, i, rpd.colorAttachments[i].texture);
+        }
+    }
 
     if (!final_target) {
         for (size_t i = 0; i < rec.render_targets.size() && i < kMaxRenderTargets; ++i) {
@@ -855,6 +926,10 @@ MetalityIrisPackHandle metality_iris_pack_create(
             sd.compareFunction = cmp;
             return [ctx->device newSamplerStateWithDescriptor:sd];
         };
+        MTLSamplerDescriptor* base = [[MTLSamplerDescriptor alloc] init];
+        base.minFilter = base.magFilter = MTLSamplerMinMagFilterLinear;
+        base.mipFilter = MTLSamplerMipFilterNotMipmapped;
+        p->samp_linear_base = [ctx->device newSamplerStateWithDescriptor:base];
         p->samp_linear_clamp = make_samp(MTLSamplerMinMagFilterLinear, MTLSamplerAddressModeClampToEdge, true, MTLCompareFunctionNever);
         p->samp_linear_repeat = make_samp(MTLSamplerMinMagFilterLinear, MTLSamplerAddressModeRepeat, true, MTLCompareFunctionNever);
         p->samp_nearest_clamp = make_samp(MTLSamplerMinMagFilterNearest, MTLSamplerAddressModeClampToEdge, false, MTLCompareFunctionNever);
@@ -1121,6 +1196,7 @@ bool metality_iris_frame_begin(
             ctx->enc_state.reset();
             ctx->iris_draw_active = false;
         }
+        pack->audit = pack->audit_enabled && ++pack->audit_frame == 960;
         pack->screen_w = std::max(1u, screen_w);
         pack->screen_h = std::max(1u, screen_h);
         ensure_runtime_targets(ctx, pack, pack->screen_w, pack->screen_h);
@@ -1326,7 +1402,7 @@ bool metality_iris_shadow_begin_draw(
         id<MTLTexture> lt = metality::lookup_ctx_texture(ctx, lightmap);
         id<MTLSamplerState> ls = metality::lookup_ctx_sampler(ctx, lm_samp);
 
-        bind_iris_pass_samplers(pack, enc, rec->samplers, gt, gs, lt, ls, nil, nullptr);
+        bind_iris_pass_samplers(pack, enc, *rec, gt, gs, lt, ls, nil, nullptr);
         return true;
     }
 }
@@ -1509,7 +1585,7 @@ bool metality_iris_gbuffer_begin_draw(
         id<MTLSamplerState> ls = metality::lookup_ctx_sampler(ctx, lm_samp);
         id<MTLTexture> ot = metality::lookup_ctx_texture(ctx, overlay_tex);
 
-        bind_iris_pass_samplers(pack, enc, rec->samplers, gt, gs, lt, ls, ot, nullptr);
+        bind_iris_pass_samplers(pack, enc, *rec, gt, gs, lt, ls, ot, nullptr);
 
         for (int32_t rt : rec->render_targets) {
             if (rt >= 0 && rt < static_cast<int32_t>(kMaxColortex) && pack->colortex[rt].mipmap_enabled) {

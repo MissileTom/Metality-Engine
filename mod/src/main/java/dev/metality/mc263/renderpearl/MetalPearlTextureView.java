@@ -10,17 +10,17 @@ public final class MetalPearlTextureView extends BaseGpuTextureView {
 
     private final MetalGpuTexture resolvedTexture;
     private final boolean ownsSubView;
-    private boolean closed = false;
+    private volatile boolean closed = false;
 
     public MetalPearlTextureView(MetalPearlTexture texture, int baseMipLevel, int mipLevels) {
         super(texture, baseMipLevel, mipLevels);
-        MetalGpuTexture parent = texture.nativeTexture();
-        if (baseMipLevel == 0 && mipLevels == texture.getMipLevels()) {
-            this.resolvedTexture = parent;
-            this.ownsSubView = false;
-        } else {
-            this.resolvedTexture = parent.createMipView(baseMipLevel, mipLevels);
-            this.ownsSubView = true;
+        MetalGpuTexture parent = texture.retainForView();
+        try {
+            ownsSubView = baseMipLevel != 0 || mipLevels != texture.getMipLevels();
+            resolvedTexture = ownsSubView ? parent.createMipView(baseMipLevel, mipLevels) : parent;
+        } catch (RuntimeException | Error failure) {
+            texture.releaseView();
+            throw failure;
         }
     }
 
@@ -34,16 +34,17 @@ public final class MetalPearlTextureView extends BaseGpuTextureView {
 
     @Override
     public boolean isClosed() {
-        return closed || texture().isClosed();
+        return closed || resolvedTexture.isClosed();
     }
 
     @Override
-    public void close() {
-        if (!closed) {
-            closed = true;
-            if (ownsSubView) {
-                resolvedTexture.close();
-            }
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        try {
+            if (ownsSubView) resolvedTexture.close();
+        } finally {
+            metalTexture().releaseView();
         }
     }
 }

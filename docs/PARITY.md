@@ -57,3 +57,74 @@ Result (pending, blocked, fail, pass) / reviewer decision:
 ```
 
 This matrix closes R02, R04, R05, R06, R11 and R14. Performance comparisons start only after visual acceptance of the full-quality M3 Pro build.
+
+## Isolating an effect
+
+Use a private copy of the profile for each setting. Keep the original shader
+folder name so the adjacent Iris settings file is loaded. Check the pack and
+backend after world entry. A selected pack can fail during pipeline creation.
+
+1. Capture Iris and Metal with the same camera, resolution, clock, world and options.
+   Repeat the enabled Iris run independently to see how much the reference varies.
+2. Change only the setting under test in disposable copies of both profiles.
+   Compare the effective options, compiled branches, jar digests and runtime
+   bindings. Record the intermediate outputs and depth before comparing the
+   final frames. Reject mixed candidate builds and unexpected overrides.
+3. For water, change WATER_REFLECT_QUALITY from 2 to -1. Verify the reflection
+   function drops out of the active fragment source. The water pass still
+   reads the alpha channel of gaux2 for cloud depth. A texture binding alone
+   cannot prove that the reflection applied.
+4. Run the following command with Java 25 from the repository root. The first
+   four arguments give the left edge, top edge, width and height in original
+   screenshot pixels. Use matching opaque 8-bit sRGB PNGs.
+
+```sh
+java -Djava.awt.headless=true scripts/CompareShaderEffect.java 1220 702 116 60 \
+  iris-on.png metal-on.png iris-off.png metal-off.png iris-repeat.png
+```
+
+The tool measures the signed change in linear sRGB luminance at every pixel.
+Compare mean change and RMS magnitude to detect a weaker effect, then compare
+the cosine and RMS difference of the two change patterns to detect misplaced
+reflections. Cosine is undefined at zero energy and unstable near zero. Compare
+the enabled-frame error with the repeat error in each region separately.
+
+For the 2560 × 1440 river fixture, also measure the wider water at
+(895, 852, 760, 220), the reflected bank at (1550, 765, 180, 70) and a sky
+control at (1120, 40, 320, 250). Inspect unmodified frames in motion as well.
+The clock-controlled fixture suppresses normal animation timing, so it cannot
+establish motion parity.
+
+### V06 sky streak colour check
+
+Use a normal world with seed 26410001, game time 6000, spectator at
+(9.5, 67, 24.5) facing yaw 0 and pitch 12, FOV option 1 and HUD hidden.
+Keep Particle Rain 4.0.5 on with its shader tint exemption enabled. Take
+clear, rain and thunderstorm captures in order, 180 ticks apart. Repeat Iris
+independently. Run the following on the unscaled 2560 × 1440 frames.
+
+```sh
+java scripts/MeasureRainTint.java 05-shore.png 06-rain.png 07-storm.png
+```
+
+The upper sky region excludes the sea and horizon. Count pixels whose green
+channel exceeds both neighbours 12 pixels to the left and right by over 20
+codes. Among these, count pixels with red and blue less than 24 codes apart.
+A low neutral fraction compared with both Iris runs suggests unwanted biome
+water tint. Check the clear control for cloud edges. This heuristic cannot
+identify individual particles or certify rain density. Verify rainStrength,
+wetness, time, camera and the live shader pipeline in the same run.
+
+### V08 world input check
+
+Copy the same stopped save to separate private directories. Hash each copy before launch. A fresh world with the same seed can differ in vegetation and block lighting. Reloading alone can also change the light field. Verify the client values after load, before scoring the rendered images.
+
+For the open Nether fixture, sample the inclusive volume from (-48,26,-12) to (0,65,24) on both clients at captures 1, 8, 10 and 16. Record UTF-8 CSV with header `x,y,z,block,light`. Iterate x, then y, then z in ascending order. Write the block type from `getBlockState(pos).getBlock()` and integer `getBrightness(LightLayer.BLOCK,pos)`. An example row is `-14,43,10,Block{minecraft:air},13`.
+
+```sh
+java scripts/CheckWorldInputs.java -48 26 -12 0 65 24 \
+  iris/light-0.csv metal/light-0.csv iris/light-7.csv metal/light-7.csv \
+  iris/light-9.csv metal/light-9.csv iris/light-15.csv metal/light-15.csv
+```
+
+Reject the affected comparison if this exits nonzero. Run `bash scripts/test_world_inputs.sh` for the checker tests. Matching inputs here establish only block types and block light in this volume at those checkpoints. Check block states, biome, sky light, camera, animation and other fixture requirements separately.

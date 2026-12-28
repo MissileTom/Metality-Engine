@@ -23,6 +23,11 @@ import java.nio.ByteOrder;
 import java.util.Locale;
 import java.util.Optional;
 import net.minecraft.client.Minecraft;
+import net.minecraft.tags.BiomeTags;
+import dev.metality.shader.legacy.IrisBiomeIds;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -33,6 +38,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -69,6 +75,8 @@ public final class Mc263IrisBridge {
     private static final long OFF_SHAD_PROJ      = 512L;
     private static final long OFF_SHAD_PROJ_INV  = 576L;
     private static final long OFF_GBUF_MVP       = 640L;
+    private static final long OFF_END_FLASH      = 704L; // first column of reservedMat0
+    private static final IrisEndFlash END_FLASH = new IrisEndFlash();
     private static final long OFF_CAMPOS_FTC     = 768L;
     private static final long OFF_PREVCAM_FT     = 784L;
     private static final long OFF_SUNPOS_ANG     = 800L;
@@ -187,6 +195,8 @@ public final class Mc263IrisBridge {
     private static volatile long capturedMainDepthHandle = 0L;
     private static volatile LegacyIrisRuntimePack activeFramePack = null;
 
+    private static LegacyIrisRuntimePack rejectedSource;
+    private static int rejectedDimension;
     private static boolean hasPrevFrame = false;
     private static double camX, camY, camZ;
     private static double prevCamX, prevCamY, prevCamZ;
@@ -194,9 +204,12 @@ public final class Mc263IrisBridge {
     private static int prevCamIntX, prevCamIntY, prevCamIntZ;
     private static float camFractX, camFractY, camFractZ;
     private static float smoothedWetness = 0.0f;
-    private static float smoothedEyeBlock = 0.0f;
-    private static float smoothedEyeSky = 240.0f;
-    private static long lastNs = System.nanoTime();
+    private static final IrisCameraEffects.EyeLight BLOCK_LIGHT = new IrisCameraEffects.EyeLight();
+    private static final IrisCameraEffects.EyeLight SKY_LIGHT = new IrisCameraEffects.EyeLight();
+    private static boolean awaitingInitialBiome = true;
+    private static final FrozenTimeOffset FROZEN_TIME = new FrozenTimeOffset();
+    private static final IrisFrameClock FRAME_CLOCK = new IrisFrameClock();
+    private static final boolean AUDIT = System.getenv("METALITY_IRIS_AUDIT") != null;
     private static int irisFrameCounter = 0;
     private static float lastVsSunX = 0.0f, lastVsSunY = 100.0f, lastVsSunZ = 0.0f;
 
@@ -206,7 +219,8 @@ public final class Mc263IrisBridge {
     private static int gridOriginZ = Integer.MIN_VALUE;
     private static boolean gridPopulated = false;
     private static LegacyIrisRuntimePack lastGridPack = null;
-    private static long lastGridSyncMs = 0L;
+    private static final MaterialSweep materialSweep = new MaterialSweep();
+    private static java.lang.ref.WeakReference<ClientLevel> lastGridLevel = new java.lang.ref.WeakReference<>(null);
 
     private static final BridgeInputProvider INPUT_PROVIDER = new BridgeInputProvider();
 
@@ -230,6 +244,13 @@ public final class Mc263IrisBridge {
     }
 
     public static void invalidatePackState() {
+        FRAME_CLOCK.reset();
+        END_FLASH.reset();
+        BLOCK_LIGHT.reset();
+        SKY_LIGHT.reset();
+        irisFrameCounter = 0;
+        awaitingInitialBiome = true;
+        rejectedSource = null;
         legacyIrisPackLoaded = false;
         oldLightingDisabled = false;
         separateAoActive = false;
@@ -345,7 +366,32 @@ public final class Mc263IrisBridge {
         if (!engine.isLegacyIrisRuntimeReady()) {
             return false;
         }
+        var currentLevel = Minecraft.getInstance().level;
+        if (currentLevel == null) return false;
+        int target = currentLevel.dimension().equals(Level.NETHER) ? -1
+                : currentLevel.dimension().equals(Level.END) ? 1 : 0;
         LegacyIrisRuntimePack pack = engine.activeLegacyPack();
+        String folder = target < 0 ? "world-1/" : target > 0 ? "world1/" : "world0/";
+        if (pack != null && !pack.config().worldPrefix().equals(folder)) {
+            if (rejectedSource == pack && rejectedDimension == target) return false;
+            backend.flushActiveRenderPass();
+            try {
+                engine.nativeShaders().selectLegacyDimension(target, width, height);
+            } catch (RuntimeException failure) {
+                rejectedSource = pack;
+                rejectedDimension = target;
+                LOGGER.error("Cannot activate legacy programs for world{}", target, failure);
+                return false;
+            }
+            invalidatePackState();
+            smoothedWetness = 0.0f;
+            pack = engine.activeLegacyPack();
+            if (pack == null || !pack.isReady() || !pack.config().worldPrefix().equals(folder)) return false;
+            setIrisLightingConfig(!pack.config().oldLighting(), pack.config().separateAo());
+            setLegacyIrisPackLoaded(true);
+            LOGGER.info("Switched legacy Iris programs to world{}", target);
+        }
+        rejectedSource = null;
         if (pack == null || !pack.isReady()) {
             return false;
         }
@@ -371,9 +417,9 @@ public final class Mc263IrisBridge {
         }
 
         long nowNs = System.nanoTime();
-        float frameTime = Mth.clamp((nowNs - lastNs) / 1_000_000_000.0f, 0.0005f, 0.25f);
-        lastNs = nowNs;
-        float frameTimeCounter = (levelRenderState.gameTime + levelRenderState.worldPartialTicks) / 20.0f;
+        FRAME_CLOCK.begin(nowNs);
+        float frameTime = FRAME_CLOCK.delta();
+        float frameTimeCounter = FRAME_CLOCK.elapsed();
 
         Matrix4f rawViewRot = cameraRenderState.viewRotationMatrix != null
                 ? RAW_VIEW_ROT.set(cameraRenderState.viewRotationMatrix)
@@ -450,19 +496,18 @@ public final class Mc263IrisBridge {
         // Celestial directions & sunAngle matching exact Iris convention:
         // MC celestialAngle has 0.0 = noon; Iris sunAngle has 0.0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight
         SkyRenderState skyState = levelRenderState.skyRenderState;
-        float sunAngleRad = skyState != null ? skyState.sunAngle : 0.0f;
-        float celestialNorm = (float) ((sunAngleRad / (2.0 * Math.PI)) % 1.0);
-        if (celestialNorm < 0.0f) celestialNorm += 1.0f;
-        float sunAngleNorm = (celestialNorm < 0.75f) ? (celestialNorm + 0.25f) : (celestialNorm - 0.75f);
-        float shadowAngle = (sunAngleNorm < 0.5f) ? sunAngleNorm : (sunAngleNorm - 0.5f);
-
+        // SkyRenderState may retain the last Overworld sky when the vanilla sky pass is skipped.
+        var mc = Minecraft.getInstance();
+        var cameraEntity = mc.getCameraEntity();
+        var probe = mc.gameRenderer.mainCamera().attributeProbe();
+        float partial = levelRenderState.worldPartialTicks;
+        float sunDegrees = probe.getValue(EnvironmentAttributes.SUN_ANGLE, partial);
+        float moonDegrees = probe.getValue(EnvironmentAttributes.MOON_ANGLE, partial);
+        float sunAngleNorm = IrisFrameGeometry.celestialAngle(sunDegrees);
+        float shadowAngle = sunAngleNorm < .5f ? sunAngleNorm : IrisFrameGeometry.celestialAngle(moonDegrees);
         float rotRad = (float) Math.toRadians(pack.sunPathRotation());
-        float cosRot = Mth.cos(rotRad);
-        float sinRot = Mth.sin(rotRad);
-
-        float sunAngRad = (sunAngleNorm - 0.25f) * (float) (2.0 * Math.PI);
-        Vector3f sunWorld = new Vector3f(-Mth.sin(sunAngRad), Mth.cos(sunAngRad) * cosRot, -Mth.cos(sunAngRad) * sinRot).normalize();
-        Vector3f moonWorld = new Vector3f(-sunWorld.x, -sunWorld.y, -sunWorld.z);
+        Vector3f sunWorld = IrisFrameGeometry.direction(sunDegrees, rotRad);
+        Vector3f moonWorld = IrisFrameGeometry.direction(moonDegrees, rotRad);
 
         boolean sunAbove = sunAngleNorm < 0.5f;
         Vector3f lightWorld = sunAbove ? sunWorld : moonWorld;
@@ -470,13 +515,8 @@ public final class Mc263IrisBridge {
         // Exact Iris ShadowMatrices convention (avoids zenith gimbal twist of lookAt)
         float shadowDist = pack.shadowDistance();
         float angLight = (shadowAngle - 0.25f) * (float) (2.0 * Math.PI);
-        SHAD_MV.identity()
-                .translate(0.0f, 0.0f, -100.0f)
-                .rotateX((float) Math.toRadians(90.0))
-                .rotateZ(-angLight)
-                .rotateX(rotRad);
+        IrisFrameGeometry.shadow(SHAD_MV, SHAD_PROJ, shadowDist, angLight, rotRad, camX, camY, camZ);
         SHAD_MV_INV.set(SHAD_MV).invert();
-        SHAD_PROJ.identity().ortho(-shadowDist, shadowDist, -shadowDist, shadowDist, 0.05f, 256.0f, false);
         SHAD_PROJ_INV.set(SHAD_PROJ).invert();
         SHAD_MVP.set(SHAD_PROJ).mul(SHAD_MV);
 
@@ -492,6 +532,10 @@ public final class Mc263IrisBridge {
         float vsLightX = VEC_A.x, vsLightY = VEC_A.y, vsLightZ = VEC_A.z;
         GBUF_MV.transformDirection(VEC_B.set(0.0f, 1.0f, 0.0f), VEC_A).mul(100.0f);
         float vsUpX = VEC_A.x, vsUpY = VEC_A.y, vsUpZ = VEC_A.z;
+        if (AUDIT && irisFrameCounter % 60 == 0) {
+            LOGGER.info("Iris camera sun={} {} {} moon={} {} {} angles={} {}",
+                    vsSunX, vsSunY, vsSunZ, vsMoonX, vsMoonY, vsMoonZ, sunDegrees, moonDegrees);
+        }
 
         // Atmosphere, fog & environment
         int dimensionId = 0;
@@ -503,22 +547,24 @@ public final class Mc263IrisBridge {
             else if (skyState.skybox == DimensionType.Skybox.NONE) dimensionId = -1;
         }
 
-        float rainStrength = (dimensionId == 0 && levelRenderState.weatherRenderState != null)
-                ? Mth.clamp(levelRenderState.weatherRenderState.intensity, 0.0f, 1.0f)
+        // Particle Rain can suppress the vanilla precipitation pass in a storm.
+        // Iris samples the level, independently of whether that pass has any geometry.
+        float rainStrength = (dimensionId == 0 && level != null)
+                ? Math.clamp(level.getRainLevel(1.0f), 0.0f, 1.0f)
                 : 0.0f;
         float thunderStrength = (dimensionId == 0 && level != null)
-                ? Mth.clamp(level.getThunderLevel(1.0f), 0.0f, 1.0f)
+                ? Math.clamp(level.getThunderLevel(1.0f), 0.0f, 1.0f)
                 : 0.0f;
-        float wetDecay = (rainStrength > smoothedWetness) ? 0.05f : 0.01f;
-        smoothedWetness += (rainStrength - smoothedWetness) * Math.min(1.0f, frameTime * wetDecay * 20.0f);
+        // Effective half-lives in seconds measured on the 26.4.1 Iris reference.
+        float halfLife = rainStrength > smoothedWetness ? 30.0f : 20.0f;
+        smoothedWetness += (rainStrength - smoothedWetness)
+                * (float) -Math.expm1(-Math.log(2.0) * frameTime / halfLife);
 
-        float skyR = 0.52f, skyG = 0.70f, skyB = 0.98f;
-        if (skyState != null && skyState.skyColor != null) {
-            Vector3fc sc = skyState.skyColor;
-            skyR = sc.x(); skyG = sc.y(); skyB = sc.z();
-        } else if (fogColor != null) {
-            skyR = fogColor.x(); skyG = fogColor.y(); skyB = fogColor.z();
-        }
+        Vector3fc sky = level != null && cameraEntity != null
+                ? probe.getValue(EnvironmentAttributes.SKY_COLOR, partial) : null;
+        float skyR = sky == null ? 0f : sky.x();
+        float skyG = sky == null ? 0f : sky.y();
+        float skyB = sky == null ? 0f : sky.z();
         float fogR = fogColor != null ? fogColor.x() : skyR;
         float fogG = fogColor != null ? fogColor.y() : skyG;
         float fogB = fogColor != null ? fogColor.z() : skyB;
@@ -530,16 +576,43 @@ public final class Mc263IrisBridge {
         else if (cameraRenderState.fogType == FogType.LAVA) isEyeInWater = 2;
         else if (cameraRenderState.fogType == FogType.POWDER_SNOW) isEyeInWater = 3;
 
+        var localCamera = cameraEntity instanceof net.minecraft.client.player.LocalPlayer player ? player : null;
+        float waterVision = isEyeInWater == 1 && localCamera != null ? localCamera.getWaterVision() : 0f;
+        float fogDensity = IrisCameraEffects.fogDensity(isEyeInWater, waterVision);
+        float playerMood = localCamera == null ? 0f : IrisCameraEffects.mood(localCamera.getCurrentMood());
+
         int eyeBlockLight = 0;
         int eyeSkyLight = 240;
+        boolean moddedBiome = false;
+        INPUT_PROVIDER.biome = -1;
+        INPUT_PROVIDER.category = 0;
+        INPUT_PROVIDER.precipitation = 0;
         if (level != null) {
             BlockPos bp = BlockPos.containing(camX, camY, camZ);
+            var player = Minecraft.getInstance().player;
+            BlockPos biomePos = player != null ? player.blockPosition() : bp;
+            // ClientLevel.hasChunk always returns true, including while getBiome sees
+            // the empty chunk. Seed smooth uniforms only once the real column arrives.
+            if (awaitingInitialBiome && pack.expressionEvaluator() != null
+                    && level.getChunkSource().hasChunk(biomePos.getX() >> 4, biomePos.getZ() >> 4)) {
+                pack.expressionEvaluator().resetSmoothState();
+                awaitingInitialBiome = false;
+            }
+            var holder = level.getBiome(biomePos);
+            var key = holder.unwrapKey().orElse(null);
+            moddedBiome = key != null && !"minecraft".equals(key.identifier().getNamespace());
+            if (key != null && !moddedBiome) INPUT_PROVIDER.biome = IrisBiomeIds.id(key.identifier().getPath());
+            INPUT_PROVIDER.category = irisBiomeCategory(holder);
+            INPUT_PROVIDER.precipitation = switch (holder.value().getPrecipitationAt(biomePos, level.getSeaLevel())) {
+                case NONE -> 0;
+                case RAIN -> 1;
+                case SNOW -> 2;
+            };
             eyeBlockLight = level.getBrightness(LightLayer.BLOCK, bp) * 16;
             eyeSkyLight = level.getBrightness(LightLayer.SKY, bp) * 16;
         }
-        float eyeRate = Math.min(1.0f, frameTime * 6.0f);
-        smoothedEyeBlock += (eyeBlockLight - smoothedEyeBlock) * eyeRate;
-        smoothedEyeSky += (eyeSkyLight - smoothedEyeSky) * eyeRate;
+        int smoothedEyeBlock = BLOCK_LIGHT.sample(eyeBlockLight, frameTime);
+        int smoothedEyeSky = SKY_LIGHT.sample(eyeSkyLight, frameTime);
 
         float blindness = 0.0f, nightVision = 0.0f, darkness = 0.0f;
         if (Minecraft.getInstance().player instanceof LivingEntity living) {
@@ -548,23 +621,34 @@ public final class Mc263IrisBridge {
             darkness = living.getEffectBlendFactor(MobEffects.DARKNESS, levelRenderState.worldPartialTicks);
         }
 
+        boolean dayPaused = level != null && level.clockManager().getInstance(
+                level.registryAccess().getOrThrow(net.minecraft.world.clock.WorldClocks.OVERWORLD)).isPaused();
+        float frozenOffset = FROZEN_TIME.sample(nowNs, FrozenTimeOffset.shouldAccumulate(
+                Minecraft.getInstance().getSingleplayerServer() != null, dayPaused));
+        int utcMillis = (int) Math.floorMod(System.currentTimeMillis(), 86_400_000L);
         long rawDayTime = level != null ? level.getDefaultClockTime() : levelRenderState.gameTime;
-        int worldTime = (int) (rawDayTime % 24000L);
+        int worldTime = level != null && level.dimensionType().hasFixedTime() ? 0 : (int) (rawDayTime % 24000L);
         int worldDay = (int) (rawDayTime / 24000L);
         int moonPhase = (skyState != null && skyState.moonPhase != null) ? skyState.moonPhase.index() : 0;
 
-        float clampedScale = Mth.clamp(effScale, 0.5f, 1.0f);
+        float clampedScale = Math.clamp(effScale, 0.5f, 1.0f);
         int scaledW = Math.max(16, Math.round(width * clampedScale));
         int scaledH = Math.max(16, Math.round(height * clampedScale));
         float screenBrightness = Minecraft.getInstance().options.gamma().get().floatValue();
         float aspect = (float) scaledW / (float) scaledH;
         float cloudH = levelRenderState.cloudHeight;
-        float endFlash = skyState != null ? skyState.endFlashIntensity : 0.0f;
+        var flash = level == null ? null : level.endFlashState();
+        if (flash == null) {
+            END_FLASH.reset();
+        } else {
+            END_FLASH.sample(GBUF_MV, flash.getXAngle(), flash.getYAngle(), flash.getIntensity(partial));
+        }
+        float endFlash = END_FLASH.current;
 
         int atlasW = 1024;
         int atlasH = 1024;
         try {
-            var blockAtlasTex = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTexture();
+            var blockAtlasTex = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
             if (blockAtlasTex != null) {
                 atlasW = Math.max(1, blockAtlasTex.getWidth(0));
                 atlasH = Math.max(1, blockAtlasTex.getHeight(0));
@@ -597,10 +681,17 @@ public final class Mc263IrisBridge {
         INPUT_PROVIDER.viewH = scaledH;
         INPUT_PROVIDER.aspectRatio = aspect;
         INPUT_PROVIDER.near = nearPlane;
-        INPUT_PROVIDER.far = farPlane;
+        float shaderFar = IrisFrameGeometry.shaderFar(Minecraft.getInstance().options.getEffectiveRenderDistance());
+        INPUT_PROVIDER.far = shaderFar;
         INPUT_PROVIDER.frameTime = frameTime;
         INPUT_PROVIDER.frameTimeCounter = frameTimeCounter;
-        INPUT_PROVIDER.frameCounter = ++irisFrameCounter;
+        irisFrameCounter = FRAME_CLOCK.frame();
+        INPUT_PROVIDER.frameCounter = irisFrameCounter;
+        if (AUDIT && irisFrameCounter % 240 == 0) {
+            LOGGER.info("IRIS frame={} time={} sunAngle={} sun={} rotation={} sky={} {} {} eye={} {} far={} grid={} brightness={} fog={} {} {} fogRange={} {} cloudHeight={}",
+                    irisFrameCounter, worldTime, sunAngleNorm, sunWorld, pack.sunPathRotation(), skyR, skyG, skyB,
+                    eyeBlockLight, eyeSkyLight, shaderFar, gridPopulated, screenBrightness, fogR, fogG, fogB, fogStart, fogEnd, cloudH);
+        }
         INPUT_PROVIDER.worldTime = worldTime;
         INPUT_PROVIDER.worldDay = worldDay;
         INPUT_PROVIDER.moonPhase = moonPhase;
@@ -610,14 +701,29 @@ public final class Mc263IrisBridge {
         INPUT_PROVIDER.wetness = smoothedWetness;
         INPUT_PROVIDER.eyeBlockX = eyeBlockLight;
         INPUT_PROVIDER.eyeSkyY = eyeSkyLight;
-        INPUT_PROVIDER.eyeSmoothX = Math.round(smoothedEyeBlock);
-        INPUT_PROVIDER.eyeSmoothY = Math.round(smoothedEyeSky);
+        INPUT_PROVIDER.eyeSmoothX = smoothedEyeBlock;
+        INPUT_PROVIDER.eyeSmoothY = smoothedEyeSky;
         INPUT_PROVIDER.isEyeInWater = isEyeInWater;
+        INPUT_PROVIDER.moddedBiome = moddedBiome;
+        int cameraFlags = 0;
+        if (mc.options.mainHand().get() == net.minecraft.world.entity.HumanoidArm.LEFT) cameraFlags |= IrisUniformLayout.LEFT_HANDED;
+        if (cameraEntity != null && cameraEntity.isInvisible()) cameraFlags |= IrisUniformLayout.INVISIBLE;
+        if (cameraEntity instanceof LivingEntity living && living.isFallFlying()) cameraFlags |= IrisUniformLayout.GLIDING;
+        if (cameraRenderState.fogData != null && cameraRenderState.fogData.shouldCreateBossFog) cameraFlags |= IrisUniformLayout.HEAVY_FOG;
+        if (moddedBiome) cameraFlags |= IrisUniformLayout.MODDED_BIOME;
+        if (mc.gui.hud.isHidden()) cameraFlags |= IrisUniformLayout.HIDDEN_HUD;
+        if (cameraEntity != null && cameraEntity.isSpectator()) cameraFlags |= IrisUniformLayout.SPECTATOR;
+        if (!mc.options.getCameraType().isFirstPerson()) cameraFlags |= IrisUniformLayout.DETACHED;
+        INPUT_PROVIDER.alive = cameraEntity != null && cameraEntity.isAlive();
+        INPUT_PROVIDER.onGround = cameraEntity != null && cameraEntity.onGround();
+        INPUT_PROVIDER.sneaking = cameraEntity != null && cameraEntity.isShiftKeyDown();
+        INPUT_PROVIDER.sprinting = cameraEntity != null && cameraEntity.isSprinting();
         INPUT_PROVIDER.eyeAltitude = (float) camY;
         INPUT_PROVIDER.blindness = blindness;
         INPUT_PROVIDER.nightVision = nightVision;
         INPUT_PROVIDER.darkness = darkness;
         INPUT_PROVIDER.screenBrightness = screenBrightness;
+        INPUT_PROVIDER.mood = playerMood;
         INPUT_PROVIDER.endFlashIntensity = endFlash;
         INPUT_PROVIDER.sunPos[0] = vsSunX; INPUT_PROVIDER.sunPos[1] = vsSunY; INPUT_PROVIDER.sunPos[2] = vsSunZ;
         INPUT_PROVIDER.moonPos[0] = vsMoonX; INPUT_PROVIDER.moonPos[1] = vsMoonY; INPUT_PROVIDER.moonPos[2] = vsMoonZ;
@@ -644,6 +750,8 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(FRAME_UBO, OFF_SHAD_PROJ, M16_SHAD_PROJ);
         IrisUniformLayout.writeMat4(FRAME_UBO, OFF_SHAD_PROJ_INV, M16_SHAD_PROJ_INV);
         IrisUniformLayout.writeMat4(FRAME_UBO, OFF_GBUF_MVP, M16_GBUF_MVP);
+        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_END_FLASH, END_FLASH.direction.x,
+                END_FLASH.direction.y, END_FLASH.direction.z, END_FLASH.previous);
 
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_CAMPOS_FTC, (float) camX, (float) camY, (float) camZ, frameTimeCounter);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_PREVCAM_FT, (float) prevCamX, (float) prevCamY, (float) prevCamZ, frameTime);
@@ -653,23 +761,28 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_UPPOS_WET, vsUpX, vsUpY, vsUpZ, smoothedWetness);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_SKY_ASPECT, skyR, skyG, skyB, aspect);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_START, fogR, fogG, fogB, fogStart);
-        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_PARAMS, fogEnd, 0.015f, nearPlane, farPlane);
+        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_PARAMS, fogEnd, fogDensity, nearPlane, shaderFar);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_VIEW_PARAMS, scaledW, scaledH, screenBrightness, (float) camY);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_STATUS_PARAMS, blindness, nightVision, darkness, darkness);
-        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_LOOK_MOOD, lookX, lookY, lookZ, 0.0f);
+        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_LOOK_MOOD, lookX, lookY, lookZ, playerMood);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_EYEPOS_CLOUDH, (float) camX, (float) camY, (float) camZ, cloudH);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_RELEYE_CENTERD, 0.0f, 0.0f, 0.0f, 0.5f);
-        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_CAMFRACT_RAINF, camFractX, camFractY, camFractZ, rainStrength);
+        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_CAMFRACT_RAINF, camFractX, camFractY, camFractZ, frozenOffset);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_PREVCAMF_THUND, prevCamFractX, prevCamFractY, prevCamFractZ, thunderStrength);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_LIGHTNING, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_EXTRA_FLOAT0, endFlash, (float) pack.waterBlockId(), (float) atlasW, (float) atlasH);
 
         IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_INT0, worldTime, worldDay, moonPhase, irisFrameCounter);
-        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_INT1, isEyeInWater, eyeBlockLight, eyeSkyLight, Math.round(smoothedEyeBlock));
-        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_INT2, Math.round(smoothedEyeSky), 0, 0, 0);
-        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_INT3, 0, 1, dimensionId, pack.shadowResolution());
-        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_CAM_INT, camIntX, camIntY, camIntZ, 0);
-        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_PREV_CAM_INT, prevCamIntX, prevCamIntY, prevCamIntZ, 0);
+        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_INT1, isEyeInWater, eyeBlockLight, eyeSkyLight, smoothedEyeBlock);
+        ItemStack main = mc.player == null ? ItemStack.EMPTY : mc.player.getMainHandItem();
+        ItemStack off = mc.player == null ? ItemStack.EMPTY : mc.player.getOffhandItem();
+        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_INT2, smoothedEyeSky,
+                heldId(pack, main), emittedLight(main), heldId(pack, off));
+        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_INT3, emittedLight(off), INPUT_PROVIDER.biome, dimensionId, pack.shadowResolution());
+        // Low 16 bits remain camera flags. The legacy vertex adapter reads the high half.
+        cameraFlags |= pack.aquaticPlantId() << 16;
+        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_CAM_INT, camIntX, camIntY, camIntZ, cameraFlags);
+        IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_PREV_CAM_INT, prevCamIntX, prevCamIntY, prevCamIntZ, utcMillis);
         IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_VOXEL_INFO, gridOriginX, gridOriginY, gridOriginZ, gridPopulated ? 1 : 0);
         MemorySegment.copy(CUSTOM_U_FLAT, 0, FRAME_UBO, ValueLayout.JAVA_FLOAT, OFF_CUSTOM_U, 256);
 
@@ -679,6 +792,7 @@ public final class Mc263IrisBridge {
 
         boolean started = pack.frameBegin(engine.nativeRayTracingScene().nativeHandle(), width, height, FRAME_UBO);
         if (started) {
+            handPass = false;
             activeFramePack = pack;
             mainPassInterceptActive = true;
             opaqueCompleted = false;
@@ -693,11 +807,56 @@ public final class Mc263IrisBridge {
         }
     }
 
+    private static int irisBiomeCategory(net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome) {
+        if (biome.is(BiomeTags.WITHOUT_WANDERING_TRADER_SPAWNS)) return 0;
+        if (biome.is(BiomeTags.HAS_VILLAGE_SNOWY)) return 7;
+        if (biome.is(BiomeTags.IS_HILL)) return 2;
+        if (biome.is(BiomeTags.IS_TAIGA)) return 1;
+        if (biome.is(BiomeTags.IS_OCEAN)) return 11;
+        if (biome.is(BiomeTags.IS_JUNGLE)) return 3;
+        if (biome.is(BiomeTags.IS_FOREST)) return 10;
+        if (biome.is(BiomeTags.IS_BADLANDS)) return 4;
+        if (biome.is(BiomeTags.IS_NETHER)) return 16;
+        if (biome.is(BiomeTags.IS_END)) return 8;
+        if (biome.is(BiomeTags.IS_BEACH)) return 9;
+        if (biome.is(BiomeTags.HAS_DESERT_PYRAMID)) return 12;
+        if (biome.is(BiomeTags.IS_RIVER)) return 13;
+        if (biome.is(BiomeTags.ALLOWS_SURFACE_SLIME_SPAWNS)) return 14;
+        if (biome.is(BiomeTags.WITHOUT_ZOMBIE_SIEGES)) return 15;
+        if (biome.is(BiomeTags.IS_MOUNTAIN)) return 17;
+        return 5;
+    }
+
+    private static int heldId(LegacyIrisRuntimePack pack, ItemStack stack) {
+        return pack.config().itemIdMap().getOrDefault(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), -1);
+    }
+
+    private static int emittedLight(ItemStack stack) {
+        return stack.getItem() instanceof BlockItem block ? block.getBlock().defaultBlockState().getLightEmission() : 0;
+    }
+
+    private static boolean handPass;
+    private static final Matrix4f HAND_PROJ = new Matrix4f();
+    private static final float[] M16_HAND_PROJ = new float[16];
+    private static final float[] M16_HAND_PROJ_INV = new float[16];
+
+    public static void beginHand(CameraRenderState camera, int width, int height) {
+        if (!isMainPassInterceptActive()) return;
+        handPass = true;
+        // Iris compresses NDC depth about the midpoint, preserving the HUD FOV.
+        HAND_PROJ.identity().scale(1f, 1f, 0.125f).perspective(
+                (float) Math.toRadians(camera.hudFov), (float) width / Math.max(1, height),
+                0.05f, camera.depthFar);
+        HAND_PROJ.get(M16_HAND_PROJ);
+        DRAW_MV_INV.set(HAND_PROJ).invert().get(M16_HAND_PROJ_INV);
+    }
+
     public static boolean onLevelRenderEnd(
             MetalGpuTexture mainColor,
             MetalGpuTexture mainDepth
     ) {
         LegacyIrisRuntimePack pack = activeFramePack;
+        handPass = false;
         boolean wasActive = mainPassInterceptActive;
         mainPassInterceptActive = false;
         activeFramePack = null;
@@ -733,7 +892,7 @@ public final class Mc263IrisBridge {
         }
 
         String pName = pipeline.name() != null ? pipeline.name().toLowerCase(Locale.ROOT) : "";
-        int slot = mapPipelineToGbufferSlot(pName);
+        int slot = handPass ? LegacyIrisRuntimePack.SLOT_HAND : mapPipelineToGbufferSlot(pName);
 
         boolean isSolidTerrain = (slot == LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID);
         boolean isTranslucent = (slot == LegacyIrisRuntimePack.SLOT_WATER)
@@ -743,7 +902,7 @@ public final class Mc263IrisBridge {
                 || (slot == LegacyIrisRuntimePack.SLOT_BLOCK_TRANS)
                 || pName.contains("translucent") || pName.contains("water") || pName.contains("tripwire");
         boolean isText = pName.contains("text") && !pName.contains("text_background");
-        boolean isEntityLike = (slot == LegacyIrisRuntimePack.SLOT_ENTITIES)
+        boolean isEntityLike = handPass || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES)
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_TRANS)
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_GLOW);
         boolean solidHsr = isSolidTerrain
@@ -761,7 +920,8 @@ public final class Mc263IrisBridge {
             drawBlendMode = MetalityFFM.BLEND_OPAQUE;
         }
 
-        int packedVtx = mapVertexFormatMeta(pipeline, vb1 != null);
+        boolean skyTriangle = pName.endsWith("/blit_sky");
+        int packedVtx = skyTriangle ? 14 : mapVertexFormatMeta(pipeline, vb1 != null);
 
         // Extract DynamicTransforms / TerrainUniform / ChunkSection from MC UBOs
         float modR = 1.0f, modG = 1.0f, modB = 1.0f, modA = 1.0f;
@@ -795,7 +955,7 @@ public final class Mc263IrisBridge {
         }
         DRAW_MV.set(M16_DRAW_MV);
         DRAW_MV_INV.set(DRAW_MV).invert().get(M16_DRAW_MV_INV);
-        DRAW_MVP.set(GBUF_PROJ).mul(DRAW_MV).get(M16_DRAW_MVP);
+        DRAW_MVP.set(handPass ? HAND_PROJ : GBUF_PROJ).mul(DRAW_MV).get(M16_DRAW_MVP);
 
         if (chunkSectionBuf != null && !chunkSectionBuf.isClosed()
                 && chunkSectionOff + 12L <= chunkSectionBuf.nativeBuffer().sizeBytes()) {
@@ -812,10 +972,10 @@ public final class Mc263IrisBridge {
         int renderStage = mapPipelineToRenderStage(pName, slot);
 
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV, M16_DRAW_MV);
-        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_PROJ, M16_GBUF_PROJ);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_PROJ, handPass ? M16_HAND_PROJ : M16_GBUF_PROJ);
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MVP, M16_DRAW_MVP);
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV_INV, M16_DRAW_MV_INV);
-        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_PROJ_INV, M16_GBUF_PROJ_INV);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_PROJ_INV, handPass ? M16_HAND_PROJ_INV : M16_GBUF_PROJ_INV);
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT0, hasTexMat ? M16_TEX0 : M16_IDENTITY);
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -826,24 +986,28 @@ public final class Mc263IrisBridge {
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
         long vb1Handle = vb1 != null ? vb1.nativeBuffer().handle() : 0L;
         long t0Handle = tex0 != null ? tex0.resolvedNativeTexture().handle() : 0L;
-        long s0Handle = samp0 != null ? samp0.nativeHandle() : 0L;
+        long s0Handle = atlasSampler(pipeline, samp0);
         long t1Handle = tex1 != null ? tex1.resolvedNativeTexture().handle() : 0L;
         long t2Handle = tex2 != null ? tex2.resolvedNativeTexture().handle() : 0L;
         long s2Handle = samp2 != null ? samp2.nativeHandle() : 0L;
 
-        if (isEntityLike && !loggedFirstEntityDraw) {
+        if (AUDIT && irisFrameCounter == 960 && pipeline.packedTerrain() && samp0 != null) {
+            LOGGER.info("IRIS atlas {} min={} mag={} anisotropy={} lod={}", pName, samp0.getMinFilter(),
+                    samp0.getMagFilter(), samp0.getMaxAnisotropy(), samp0.getMaxLod());
+        }
+        if ((AUDIT && irisFrameCounter == 960) || (isEntityLike && !loggedFirstEntityDraw)) {
             loggedFirstEntityDraw = true;
             LOGGER.info(
-                    "[Metality-Iris] First entity draw: pipeline={}, slot={}, packedVtx=0x{}, tex0={}, tex1={}, tex2={}, solidHsr={}, blend={}, alphaRef={}",
+                    "[Metality-Iris] Draw: pipeline={}, slot={}, packedVtx=0x{}, tex0={}, tex1={}, tex2={}, solidHsr={}, blend={}, alphaRef={}",
                     pName, slot, Integer.toHexString(packedVtx), t0Handle, t1Handle, t2Handle, solidHsr, drawBlendMode, alphaTestRef
             );
         }
 
         return pack.gbufferBeginDraw(
                 slot,
-                pipeline.depthCompare(),
-                pipeline.depthWriteEnabled(),
-                pipeline.cullMode(),
+                skyTriangle ? MetalityFFM.DEPTH_EQUAL : pipeline.depthCompare(),
+                !skyTriangle && pipeline.depthWriteEnabled(),
+                skyTriangle ? MetalityFFM.CULL_NONE : pipeline.cullMode(),
                 solidHsr,
                 drawBlendMode,
                 DRAW_UBO,
@@ -855,13 +1019,17 @@ public final class Mc263IrisBridge {
         );
     }
 
+    public static boolean shouldRenderPlayerShadow() {
+        return isShadowPassActive() && activeFramePack.config().shadowPlayer();
+    }
+
     public static boolean prepareAndBeginIrisShadowDraw(
             MetalRenderPipeline pipeline,
             MetalPearlBuffer vb0, long vb0Off,
             MetalPearlBuffer vb1, long vb1Off,
             MetalPearlTextureView tex0, MetalPearlSampler samp0,
             MetalPearlTextureView tex2, MetalPearlSampler samp2,
-            MetalPearlBuffer terrainUniformBuf, long terrainUniformOff,
+            MetalPearlBuffer dynamicTransforms, long dynamicOffset,
             MetalPearlBuffer chunkSectionBuf, long chunkSectionOff
     ) {
         LegacyIrisRuntimePack pack = activeFramePack;
@@ -887,9 +1055,16 @@ public final class Mc263IrisBridge {
         System.arraycopy(M16_SHAD_MV, 0, M16_SHADOW_DRAW_MV, 0, 16);
         System.arraycopy(M16_SHAD_MV_INV, 0, M16_SHADOW_DRAW_MV_INV, 0, 16);
         System.arraycopy(M16_SHAD_MVP, 0, M16_SHADOW_DRAW_MVP, 0, 16);
-        if (terrainUniformBuf != null && !terrainUniformBuf.isClosed()
-                && terrainUniformOff + 64L <= terrainUniformBuf.nativeBuffer().sizeBytes()) {
-            // Note: TerrainUniform carries camera MV, NOT shadow MV — always keep Iris SHAD_MV for shadow stage
+        if (pName.endsWith("/entity_shadow")) return false;
+        boolean entity = !pipeline.packedTerrain() && pName.contains("entity");
+        if (entity && dynamicTransforms != null && !dynamicTransforms.isClosed()
+                && dynamicOffset + 64L <= dynamicTransforms.nativeBuffer().sizeBytes()) {
+            MemorySegment.copy(dynamicTransforms.nativeBuffer().cpuSegment(), ValueLayout.JAVA_FLOAT,
+                    dynamicOffset, M16_DRAW_MV, 0, 16);
+            SHADOW_DRAW_MV.set(SHAD_MV).mul(GBUF_MV_INV).mul(DRAW_MV.set(M16_DRAW_MV)).get(M16_SHADOW_DRAW_MV);
+            SHADOW_DRAW_MV_INV.set(SHADOW_DRAW_MV).invert().get(M16_SHADOW_DRAW_MV_INV);
+            SHADOW_DRAW_MVP.set(SHAD_PROJ).mul(SHADOW_DRAW_MV).get(M16_SHADOW_DRAW_MVP);
+            if (AUDIT && irisFrameCounter == 960) LOGGER.info("IRIS shadow caster={}", pName);
         }
 
         float alphaTestRef = isSolidTerrain ? -1.0f : resolveShadowAlphaRef(pack.config());
@@ -906,13 +1081,13 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, isSolidTerrain ? 8 : 10, 0, 0, packedVtx);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, entity ? 11 : isSolidTerrain ? 8 : 10, 0, 0, packedVtx);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, 1.0f, 1.0f, 1.0f, 1.0f);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
         long vb1Handle = vb1 != null ? vb1.nativeBuffer().handle() : 0L;
         long t0Handle = tex0 != null ? tex0.resolvedNativeTexture().handle() : 0L;
-        long s0Handle = samp0 != null ? samp0.nativeHandle() : 0L;
+        long s0Handle = atlasSampler(pipeline, samp0);
         long t2Handle = tex2 != null ? tex2.resolvedNativeTexture().handle() : 0L;
         long s2Handle = samp2 != null ? samp2.nativeHandle() : 0L;
 
@@ -925,6 +1100,14 @@ public final class Mc263IrisBridge {
                 t0Handle, s0Handle,
                 t2Handle, s2Handle
         );
+    }
+
+    private static long atlasSampler(MetalRenderPipeline pipeline, MetalPearlSampler sampler) {
+        // Vanilla 26.4 binds linear filtering even for NONE and snaps texels in terrain.fsh.
+        // Legacy packs sample the atlas directly. Request the native nearest sampler instead.
+        if (pipeline.packedTerrain() && Minecraft.getInstance().options.textureFiltering().get()
+                == net.minecraft.client.TextureFilteringMethod.NONE) return 0L;
+        return sampler == null ? 0L : sampler.nativeHandle();
     }
 
     private static float resolveShadowAlphaRef(IrisPackConfig cfg) {
@@ -1018,6 +1201,11 @@ public final class Mc263IrisBridge {
         if (pName.contains("cloud")) {
             return LegacyIrisRuntimePack.SLOT_CLOUDS;
         }
+        // Particle Rain names its blended particle pipeline particles_particlerain_blended.
+        // Iris treats it as particles even though the mod name contains "rain".
+        if (pName.contains("particles_particlerain_")) {
+            return LegacyIrisRuntimePack.SLOT_TEXTURED_LIT;
+        }
         if (pName.contains("weather") || pName.contains("rain") || pName.contains("snow")) {
             return LegacyIrisRuntimePack.SLOT_WEATHER;
         }
@@ -1040,6 +1228,10 @@ public final class Mc263IrisBridge {
     }
 
     public static int mapVertexFormatMeta(MetalRenderPipeline pipeline, boolean hasVb1) {
+        if (pipeline.packedTerrain()) {
+            int sectionWords = pipeline.usesChunkSection() ? 0 : pipeline.vbLayouts()[0].stride() / 4;
+            return 13 | (sectionWords << 8);
+        }
         return mapVertexFormatMeta(
                 pipeline.name(),
                 pipeline.vbLayouts(),
@@ -1138,23 +1330,31 @@ public final class Mc263IrisBridge {
         int wantOrigX = ((cx >> 4) - 8) << 4;
         int wantOrigY = ((cy >> 4) - 4) << 4;
         int wantOrigZ = ((cz >> 4) - 8) << 4;
-        long nowMs = System.currentTimeMillis();
+        long nowMs = System.nanoTime() / 1_000_000L;
         boolean shifted = Math.abs(wantOrigX - gridOriginX) >= 16
                 || Math.abs(wantOrigY - gridOriginY) >= 16
                 || Math.abs(wantOrigZ - gridOriginZ) >= 16;
-        if (gridDirty || lastGridPack != pack || shifted || (!gridPopulated && nowMs - lastGridSyncMs > 1000L) || (nowMs - lastGridSyncMs > 2500L)) {
-            gridOriginX = wantOrigX;
-            gridOriginY = wantOrigY;
-            gridOriginZ = wantOrigZ;
+        if (gridDirty || !gridPopulated || lastGridPack != pack || lastGridLevel.get() != level) {
             Mc263ChunkAdapter.fillIrisBlockIdGrid(level, blockMap, wantOrigX, wantOrigY, wantOrigZ, BLOCK_ID_GRID);
-            pack.uploadBlockIdGrid(wantOrigX, wantOrigY, wantOrigZ, BLOCK_ID_GRID);
-            gridPopulated = true;
-            gridDirty = false;
-            lastGridPack = pack;
-            lastGridSyncMs = nowMs;
+            lastGridLevel = new java.lang.ref.WeakReference<>(level);
+            materialSweep.reset(nowMs);
+        } else {
+            // A shift publishes the overlap plus incoming sections immediately. Keep the sweep moving.
+            var batch = materialSweep.next(nowMs);
+            if (!shifted && batch.start() == batch.end()) return;
+            Mc263ChunkAdapter.stageMaterialColumns(level, blockMap, wantOrigX, wantOrigY, wantOrigZ,
+                    BLOCK_ID_GRID, batch.start(), batch.end(),
+                    wantOrigX - gridOriginX, wantOrigY - gridOriginY, wantOrigZ - gridOriginZ);
+            if (!shifted && !batch.complete()) return;
         }
+        gridOriginX = wantOrigX;
+        gridOriginY = wantOrigY;
+        gridOriginZ = wantOrigZ;
+        pack.uploadBlockIdGrid(wantOrigX, wantOrigY, wantOrigZ, BLOCK_ID_GRID);
+        gridPopulated = true;
+        gridDirty = false;
+        lastGridPack = pack;
     }
-
     private static final class BridgeInputProvider implements IrisExpressionEvaluator.FrameInputProvider {
         float[] gbufMv = M16_GBUF_MV;
         float[] gbufMvInv = M16_GBUF_MV_INV;
@@ -1176,6 +1376,7 @@ public final class Mc263IrisBridge {
         int frameCounter, worldTime, worldDay, moonPhase;
         float sunAngle, shadowAngle, rainStrength, wetness;
         int eyeBlockX, eyeSkyY, eyeSmoothX, eyeSmoothY, isEyeInWater;
+        boolean moddedBiome;
         float eyeAltitude, blindness, nightVision, darkness, screenBrightness, endFlashIntensity;
 
         @Override public float[] gbufferModelView() { return gbufMv; }
@@ -1220,11 +1421,18 @@ public final class Mc263IrisBridge {
         @Override public float darknessFactor() { return darkness; }
         @Override public float darknessLightFactor() { return darkness; }
         @Override public float screenBrightness() { return screenBrightness; }
-        @Override public float playerMood() { return 0.0f; }
+        float mood;
+        @Override public float playerMood() { return mood; }
         @Override public float endFlashIntensity() { return endFlashIntensity; }
-        @Override public int biomeId() { return 1; }
-        @Override public int biomeCategory() { return 0; }
-        @Override public int biomePrecipitation() { return 1; }
-        @Override public boolean isAlive() { return true; }
+        int biome, category, precipitation;
+        @Override public int biomeId() { return biome; }
+        @Override public int biomeCategory() { return category; }
+        @Override public int biomePrecipitation() { return precipitation; }
+        boolean alive, onGround, sneaking, sprinting;
+        @Override public boolean isAlive() { return alive; }
+        @Override public boolean isOnGround() { return onGround; }
+        @Override public boolean isSneaking() { return sneaking; }
+        @Override public boolean isCurrentBiomeModded() { return moddedBiome; }
+        @Override public boolean isSprinting() { return sprinting; }
     }
 }

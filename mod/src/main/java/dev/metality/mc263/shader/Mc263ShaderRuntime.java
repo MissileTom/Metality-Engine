@@ -871,7 +871,7 @@ public final class Mc263ShaderRuntime {
                 && mainTarget.getColorTextureView() != null
                 && mainTarget.getDepthTextureView() != null) {
             try (RenderPass entPass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                    () -> "MetalityTranslucentEntities",
+                    () -> "MetalityTranslucentEntities", net.minecraft.client.renderer.RenderPassLayouts.COLOR_DEPTH,
                     mainTarget.getColorTextureView(),
                     Optional.empty(),
                     mainTarget.getDepthTextureView(),
@@ -896,7 +896,7 @@ public final class Mc263ShaderRuntime {
         );
 
         try (RenderPass tPass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "MetalityTranslucent",
+                () -> "MetalityTranslucent", net.minecraft.client.renderer.RenderPassLayouts.COLOR_DEPTH,
                 translucentColorView,
                 Optional.of(TRANSPARENT_CLEAR),
                 translucentDepthView,
@@ -904,13 +904,13 @@ public final class Mc263ShaderRuntime {
         )) {
             RenderSystem.bindDefaultUniforms(tPass);
             if (chunkSections != null && textureManager != null && chunkLayerSampler != null) {
-                GpuTextureView blockAtlas = textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+                GpuTextureView blockAtlas = textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
                 chunkSections.renderGroup(
                         ChunkSectionLayerGroup.TRANSLUCENT,
                         tPass,
                         chunkLayerSampler,
-                        blockAtlas,
-                        levelRenderState.renderWireframeTerrain
+                        blockAtlas, null,
+                        levelRenderState.renderWireframeTerrain, false
                 );
             }
             if (preparedFrame != null) {
@@ -922,7 +922,7 @@ public final class Mc263ShaderRuntime {
                 }
             }
             if (weatherEffectRenderer != null && levelRenderState.weatherRenderState != null) {
-                weatherEffectRenderer.render(levelRenderState.weatherRenderState, tPass);
+                weatherEffectRenderer.render(levelRenderState.weatherRenderState, tPass, null);
             }
             if (worldBorderRenderer != null
                     && levelRenderState.worldBorderRenderState != null
@@ -933,7 +933,7 @@ public final class Mc263ShaderRuntime {
                         levelRenderState.worldBorderRenderState,
                         tPass,
                         levelRenderState.cameraRenderState.pos,
-                        optionsRenderState.renderDistance * 16.0
+                        optionsRenderState.renderDistance * 16.0, null
                 );
             }
         } catch (Throwable t) {
@@ -1123,10 +1123,10 @@ public final class Mc263ShaderRuntime {
         }
 
         float rainStrength = (dimensionId == 0 && levelRenderState.weatherRenderState != null)
-                ? Mth.clamp(levelRenderState.weatherRenderState.intensity, 0.0f, 1.0f)
+                ? Math.clamp(levelRenderState.weatherRenderState.intensity, 0.0f, 1.0f)
                 : 0.0f;
         float thunderStrength = (dimensionId == 0 && level != null)
-                ? Mth.clamp(level.getThunderLevel(1.0f), 0.0f, 1.0f)
+                ? Math.clamp(level.getThunderLevel(1.0f), 0.0f, 1.0f)
                 : 0.0f;
         float seaLevel = level != null ? (float) level.getSeaLevel() : 63.0f;
         float timeSeconds = (levelRenderState.gameTime + levelRenderState.worldPartialTicks) / 20.0f;
@@ -1734,7 +1734,7 @@ public final class Mc263ShaderRuntime {
         double speedBps = frameDist / dt;
 
         if (inWater && !st.wasInWater && !firstSeen) {
-            float splashAmp = Mth.clamp(
+            float splashAmp = Math.clamp(
                     0.32f + (float) Math.abs(vy / dt) * 0.055f + entity.getBbWidth() * 0.14f,
                     0.32f,
                     1.05f
@@ -1760,7 +1760,7 @@ public final class Mc263ShaderRuntime {
             boolean paddling = boat.getRowingTime(0, 0.0f) > 0.0f || boat.getRowingTime(1, 0.0f) > 0.0f;
             if (speedBps > 0.25 || paddling) {
                 if (timeSeconds - st.lastWakeSec >= 0.15f) {
-                    float wakeAmp = Mth.clamp(0.30f + (float) speedBps * 0.05f, 0.30f, 0.78f);
+                    float wakeAmp = Math.clamp(0.30f + (float) speedBps * 0.05f, 0.30f, 0.78f);
                     pushRipple(
                             ex - dirX * 0.42,
                             waterSurfY,
@@ -1797,7 +1797,7 @@ public final class Mc263ShaderRuntime {
         } else if (inWater) {
             double stepDist = Math.hypot(ex - st.lastWakeX, ez - st.lastWakeZ);
             if (stepDist >= 0.30 && (timeSeconds - st.lastWakeSec) >= 0.14f) {
-                float wakeAmp = Mth.clamp(0.16f + (float) speedBps * 0.055f, 0.16f, 0.52f);
+                float wakeAmp = Math.clamp(0.16f + (float) speedBps * 0.055f, 0.16f, 0.52f);
                 pushRipple(ex, waterSurfY, ez, timeSeconds, 0.0f, 0.0f, wakeAmp, 0.0f);
                 st.lastWakeX = ex;
                 st.lastWakeZ = ez;
@@ -1908,7 +1908,7 @@ public final class Mc263ShaderRuntime {
 
             float bodyYawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot));
             float headYawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, living.yHeadRotO, living.yHeadRot));
-            float headPitchRad = (float) Math.toRadians(Mth.clamp(living.getXRot(partialTick), -75.0f, 75.0f));
+            float headPitchRad = (float) Math.toRadians(Math.clamp(living.getXRot(partialTick), -75.0f, 75.0f));
             float walkPos = living.walkAnimation.position(partialTick);
             float walkSpeed = Math.min(1.0f, living.walkAnimation.speed(partialTick));
             float swingAnim = living.getSwingAnimation(partialTick);

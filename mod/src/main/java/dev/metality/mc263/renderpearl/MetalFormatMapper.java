@@ -31,6 +31,7 @@ public final class MetalFormatMapper {
             case R32_FLOAT -> MetalityFFM.FORMAT_R32_FLOAT;
             case R32_SINT -> MetalityFFM.FORMAT_R32_SINT;
             case RGBA32_FLOAT, RGB32_FLOAT -> MetalityFFM.FORMAT_RGBA32_FLOAT;
+            case RGBA32_UINT -> MetalityFFM.FORMAT_RGBA32_UINT;
             case RGB10A2_UNORM -> MetalityFFM.FORMAT_RGB10A2_UNORM;
             case RG11B10_FLOAT -> MetalityFFM.FORMAT_RG11B10_FLOAT;
             case D32_FLOAT, D32_FLOAT_S8_UINT, D24_UNORM_S8_UINT, D16_UNORM -> MetalityFFM.FORMAT_DEPTH32_FLOAT;

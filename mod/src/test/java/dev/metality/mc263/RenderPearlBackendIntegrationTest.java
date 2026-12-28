@@ -29,7 +29,9 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.api.BackendRenderPipeline;
-import com.mojang.renderpearl.backend.api.SpvModule;
+import com.mojang.renderpearl.api.pipeline.SpvModule;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.frontend.FrontendGpuDevice;
 import com.mojang.renderpearl.util.TextureViewAndSampler;
 import dev.metality.api.MetalityApi;
@@ -91,13 +93,20 @@ public final class RenderPearlBackendIntegrationTest {
     }
 
     @Test
+    void terrainTexelsKeepAllFourUnsignedWords() {
+        assertEquals(18, dev.metality.mc263.renderpearl.MetalFormatMapper.mapPixelFormat(GpuFormat.RGBA32_UINT));
+    }
+
+    @Test
     void testLiveRenderPearlMetalBackendSpvcPipelineAndRenderPass() throws Exception {
         MetalRenderPearlBackend gpuBackend = new MetalRenderPearlBackend(tempDir);
         gpuBackend.loadLibrary();
         assertEquals("Metality (Apple Silicon Metal)", gpuBackend.getName());
 
-        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false));
-        GpuDevice frontendDevice = new FrontendGpuDevice(backendDevice);
+        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        GpuDevice frontendDevice = new FrontendGpuDevice(backendDevice, new GpuDebugOptions(0, false, false, false, false));
+        long terrainBytes = 16L * backendDevice.getDeviceInfo().limits().maxTexelBufferElements();
+        assertTrue(terrainBytes >= 39840, "The river fixture must fit in the terrain staging buffer");
         try {
             assertTrue(frontendDevice.getDeviceInfo().isZZeroToOne(),
                     "Metal backend must report NDC depth [0, 1] via isZZeroToOne()");
@@ -165,30 +174,35 @@ public final class RenderPearlBackendIntegrationTest {
             assertTrue(fsMsl.contains("texture(1)") && fsMsl.contains("sampler(1)"),
                     "Combined image sampler binding 1 must map to texture(1)/sampler(1)");
 
-            var createInfo = new BackendRenderPipeline.CreateInfo(
+            var layout = RenderPassLayout.simple("Triangle", GpuFormat.RGBA8_UNORM, 1);
+            var createInfo = new CompiledRenderPipeline.CreateInfo(
                     "MetalityRenderPearlTestPso",
                     List.of(
-                            new BackendRenderPipeline.CreateInfo.Shader("test_vs", "main", simpleSpv(ShaderType.VERTEX, vsSpv)),
-                            new BackendRenderPipeline.CreateInfo.Shader("test_fs", "main", simpleSpv(ShaderType.FRAGMENT, fsSpv))
+                            simpleSpv(ShaderType.VERTEX, vsSpv),
+                            simpleSpv(ShaderType.FRAGMENT, fsSpv)
                     ),
-                    List.of(new BackendRenderPipeline.CreateInfo.VertexBuffer(0, 20, 0)),
+                    List.of(new CompiledRenderPipeline.CreateInfo.VertexBuffer(0, 20, 0)),
                     List.of(
-                            new BackendRenderPipeline.CreateInfo.AttribBinding(0, 0, 0, GpuFormat.RGB32_FLOAT),
-                            new BackendRenderPipeline.CreateInfo.AttribBinding(0, 1, 12, GpuFormat.RG32_FLOAT)
+                            new CompiledRenderPipeline.CreateInfo.AttribBinding(0, 0, 0, GpuFormat.RGB32_FLOAT),
+                            new CompiledRenderPipeline.CreateInfo.AttribBinding(0, 1, 12, GpuFormat.RG32_FLOAT)
                     ),
                     List.of(
-                            new BindGroupLayout.UniformDescription("Ubo", UniformType.UNIFORM_BUFFER),
-                            new BindGroupLayout.UniformDescription("tex0", UniformType.COMBINED_IMAGE_SAMPLER)
+                            new CompiledRenderPipeline.CreateInfo.Uniform("Ubo", -1, 0, UniformType.UNIFORM_BUFFER, null),
+                            new CompiledRenderPipeline.CreateInfo.Uniform("tex0", -1, 1, UniformType.COMBINED_IMAGE_SAMPLER, null)
                     ),
                     16,
                     new DepthStencilState(CompareOp.ALWAYS_PASS, false),
                     PolygonMode.FILL,
                     false,
-                    List.of(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL)),
-                    PrimitiveTopology.TRIANGLES
+                    List.of(ColorTargetState.DEFAULT),
+                    PrimitiveTopology.TRIANGLES, layout.subpass(0)
             );
 
-            BackendRenderPipeline compiledPso = backendDevice.compilePipeline(createInfo).finishCompile();
+            var pending = backendDevice.compilePipeline(createInfo);
+            // RenderPearl can release its modules before the pending result is collected.
+            vsSpv.limit(0);
+            fsSpv.limit(0);
+            BackendRenderPipeline compiledPso = pending.finishCompile();
             assertNotNull(compiledPso);
             assertTrue(compiledPso instanceof MetalRenderPipeline);
             assertNotEquals(0L, ((MetalRenderPipeline) compiledPso).getOrCreatePso(1, 0));
@@ -203,6 +217,17 @@ public final class RenderPearlBackendIntegrationTest {
             }
             pixels.flip();
             frontendEncoder.writeToTexture(sampledTex, pixels, 0, 0, 0, 0, 4, 4);
+
+            // OverlayTexture closes its texture immediately after upload. Both views
+            // must remain usable until independently closed, including on the GPU.
+            GpuTextureView secondView = frontendDevice.createTextureView(sampledTex);
+            sampledTex.close();
+            assertTrue(sampledTex.isClosed());
+            assertFalse(sampledView.isClosed());
+            secondView.close();
+            secondView.close();
+            assertTrue(secondView.isClosed());
+            assertFalse(sampledView.isClosed());
 
             ByteBuffer vboData = ByteBuffer.allocateDirect(60).order(ByteOrder.nativeOrder());
             vboData.putFloat(-0.5f).putFloat(-0.5f).putFloat(0.0f).putFloat(0.0f).putFloat(0.0f);
@@ -223,9 +248,9 @@ public final class RenderPearlBackendIntegrationTest {
             pcData.putFloat(1.0f).putFloat(1.0f).putFloat(1.0f).putFloat(1.0f).flip();
 
             var backendEnc = backendDevice.createCommandEncoder();
-            var rpDesc = RenderPassDescriptor.builder(() -> "IntegrationTrianglePass")
-                    .withColorAttachment(colorView, Optional.of(new Vector4f(0.0f, 0.0f, 0.0f, 1.0f)))
-                    .build();
+            var builder = RenderPassDescriptor.builder(() -> "IntegrationTrianglePass", layout);
+            builder.withAttachment(colorView, new Vector4f(0.0f, 0.0f, 0.0f, 1.0f));
+            var rpDesc = builder.build();
             var rp = backendEnc.createRenderPass(rpDesc);
             rp.setPipeline(compiledPso);
             rp.setUniform(0, ubo.slice());
@@ -260,7 +285,7 @@ public final class RenderPearlBackendIntegrationTest {
         MetalRenderPearlBackend gpuBackend = new MetalRenderPearlBackend(tempDir);
         gpuBackend.loadLibrary();
 
-        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false));
+        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
         try {
             Path legacyPack = Path.of(System.getProperty("metality.legacy.example.pack"));
             assertTrue(Files.exists(legacyPack.resolve("shaders/gbuffers_terrain.fsh")));
@@ -328,7 +353,7 @@ public final class RenderPearlBackendIntegrationTest {
 
         MetalRenderPearlBackend gpuBackend = new MetalRenderPearlBackend(tempDir);
         gpuBackend.loadLibrary();
-        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false));
+        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
         try {
             ShaderPackService shaders = backendDevice.publicEngine().shaders();
 
@@ -365,7 +390,7 @@ public final class RenderPearlBackendIntegrationTest {
 
         MetalRenderPearlBackend gpuBackend = new MetalRenderPearlBackend(tempDir);
         gpuBackend.loadLibrary();
-        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false));
+        MetalDeviceBackend backendDevice = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
         try {
             ShaderPackService shaders = backendDevice.publicEngine().shaders();
             for (String zipName : zipNames) {
@@ -405,6 +430,8 @@ public final class RenderPearlBackendIntegrationTest {
 
     private static SpvModule simpleSpv(ShaderType type, ByteBuffer bytes) {
         return new SpvModule() {
+            @Override public String name() { return type.name(); }
+            @Override public String entryPoint() { return "main"; }
             @Override public void close() {}
             @Override public ByteBuffer spv() { return bytes.duplicate(); }
             @Override public ShaderType type() { return type; }

@@ -1,0 +1,14 @@
+{
+  "id": "meteor-dusk",
+  "name": "Meteor Dusk",
+  "version": "0.1.0-beta.2",
+  "channel": "beta",
+  "edition": "Apple Silicon High-Performance (PCSS Sun/Moon CSM + GTAO + SSR + Zero-Shadow Radial Lights)",
+  "format": "aperture-ts-slang",
+  "shaderAbi": 2,
+  "engineMinVersion": "0.1.0-beta.2",
+  "minecraftVersions": ["26.3"],
+  "profiles": ["LOW", "MEDIUM", "HIGH", "ULTRA"],
+  "authors": ["Metality Team"],
+  "license": "Apache-2.0"
+}

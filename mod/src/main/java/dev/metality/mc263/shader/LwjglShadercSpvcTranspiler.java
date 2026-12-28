@@ -24,6 +24,9 @@ public final class LwjglShadercSpvcTranspiler implements GlslSpirvTranspilerSpi 
         this.gpuDevice = Objects.requireNonNull(gpuDevice, "gpuDevice");
     }
 
+    // Each translation owns its shaderc compiler, SPIRV-Cross context and FFM scratch arena.
+    @Override public boolean supportsConcurrentTranslation() { return true; }
+
     @Override
     public TranspiledMsl transpileLegacyGlslToMsl(
             String shaderLabel,
@@ -48,6 +51,16 @@ public final class LwjglShadercSpvcTranspiler implements GlslSpirvTranspilerSpi 
             boolean stripDiscardForSolidHsr,
             boolean enableRelaxedFp16
     ) {
+        var key = new LegacyTranslationCache.Key(shaderLabel, stage, preprocessedGlsl,
+                stripDiscardForSolidHsr, enableRelaxedFp16);
+        return translations.resolve(key, () -> compileLegacy(shaderLabel, stage, preprocessedGlsl,
+                stripDiscardForSolidHsr, enableRelaxedFp16));
+    }
+
+    private final LegacyTranslationCache translations = new LegacyTranslationCache(64L * 1024 * 1024);
+
+    private TranspiledMsl compileLegacy(String shaderLabel, ShaderStage stage, String preprocessedGlsl,
+                                        boolean stripDiscardForSolidHsr, boolean enableRelaxedFp16) {
         int[] rawWords = compileGlslToSpirvWords(shaderLabel, stage, preprocessedGlsl);
         boolean injectFp16 = enableRelaxedFp16 && (stage == ShaderStage.FRAGMENT);
         MetalityFFM.SpirvOptimizeResult opt = gpuDevice.ffm().spirvOptimizeForAppleGpu(rawWords, injectFp16);

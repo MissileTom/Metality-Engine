@@ -2,13 +2,47 @@
 
 **Target** — Launch Minecraft Java 26.4.1 from Modrinth and see the same world, light, shadows, water and sky as the pinned Iris setup. Use native Metal on the Mac. Joining a server must be optional. A visibly wrong frame blocks release even if every shader compiles.
 
-**Status** — Planning only. The fork starts at [upstream d90e19d](https://github.com/xushiexpresso15/Metality-Engine/commit/d90e19de4c076ed0127b7de63bd256b55c1c5dde). Its [build settings](../gradle.properties) still target 26.3. No 26.4.1 port or visual pass is claimed here.
+**Status** — Experimental Fabric 26.4.1 port based on [upstream d90e19d](https://github.com/xushiexpresso15/Metality-Engine/commit/d90e19de4c076ed0127b7de63bd256b55c1c5dde). The native client runs the Overworld river fixture. Visual acceptance remains open. See [progress](#progress) and the [effect comparison procedure](PARITY.md#isolating-an-effect).
 
 | Start here | Use it for |
 | --- | --- |
 | [Engineering sequence](PORT.md) | Reproducible baseline, port, compiler fix, runtime, debugging and tests |
 | [Visual acceptance](PARITY.md) | Scene recipes, image and motion comparison, release blockers and evidence form |
 | [Delivery and optimisation](DELIVERY.md) | Modrinth, device selection, performance, Neo, rollback and optional server experiments |
+
+## Progress
+
+Checked on 28 December 2026 against build `9d9cb0da`. A clean build from this source reproduces that JAR byte for byte. 96 Java tests pass and 3 skip because optional shader packs are absent. 5 of 5 native tests and the ABI v2 check pass. "Partial" means there is evidence for part of the requirement. No visual case is accepted yet, so the checklists stay open.
+
+| ID | State | Evidence or gap |
+| --- | --- | --- |
+| R01 | Partial | Runs on Fabric 26.4.1, Java 25 and Metal 4 on an M3 Pro. A Metal capture is still needed. |
+| R02 | Partial | The patched pack loads with its four overrides. Clean import and relaunch checks remain. |
+| R03 | Partial | Compiler tests pass. A full gameplay state sweep remains. |
+| R04 | Partial | 34 passes load at Normal with no failures. Per-dimension pass manifests remain. |
+| R05 | Open | Close to Iris in still frames. Known differences are listed below. |
+| R06 | Open | Companion mods load together. Toggle tests remain. |
+| R07 | Open | No clean Modrinth import, upgrade or rollback test of this build. |
+| R08 | Partial | Runs offline without a custom server or launcher. Package inspection remains. |
+| R09 | Open | Presets are chosen by hand. |
+| R10 | Partial | An earlier build averaged about 60 FPS against 44 for Iris on one matched route with VSync on. Neo hardware is untested. |
+| R11 | Open | No authenticated session on this build. |
+| R12 | Open | Not evaluated. |
+| R13 | Open | Deferred until local acceptance. |
+| R14 | Open | Failure and recovery cases remain. |
+
+### Known differences and defects
+
+1. The Aggressive preset sets `CLOUD_QUALITY=1`. This changes cloud shapes and darkens the noon underwater scene by 8.5% against Normal. Removing the line reduces that to 1.7%. The frame rate cost needs measuring.
+2. Dirt path surfaces were darker than Iris beside taller blocks on build `850b902f`. Recheck on the current build.
+3. Underwater plants, sun and moon glow, Nether lava and the End differ from Iris.
+4. Rain particles are random, so storms need deterministic playback before they can be scored.
+5. Two clients at maximum flight speed stayed connected for 20 minutes. The guest received 42 server position corrections.
+6. Changing dimension stalls for about two seconds on a repeat visit and longer on the first.
+
+### Next
+
+Close items 1 to 4, rerun V01–V12, then test a clean import and an authenticated session. Moving shadows, snow, enchanted items, portals, resizing and failure recovery have the least evidence.
 
 ## Scope and decisions
 

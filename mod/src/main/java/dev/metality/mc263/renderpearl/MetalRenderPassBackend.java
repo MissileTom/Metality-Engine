@@ -1,5 +1,7 @@
 package dev.metality.mc263.renderpearl;
 
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.GpuQueryPool;
@@ -101,6 +103,8 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
     private final MetalGpuTexture[] boundTex = new MetalGpuTexture[16];
     private MetalPearlBuffer terrainUniformBuf;
     private long terrainUniformOff = 0L;
+    private MetalPearlBuffer terrainFaces;
+    private long terrainFacesOff;
     private MetalPearlBuffer chunkSectionBuf;
     private long chunkSectionOff = 0L;
     private boolean ended = false;
@@ -251,7 +255,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                 }
                 return;
             }
-            BindGroupLayout.UniformDescription desc = boundPipeline != null ? boundPipeline.uniformAt(index) : null;
+            CompiledRenderPipeline.CreateInfo.Uniform desc = boundPipeline != null ? boundPipeline.uniformAt(index) : null;
             boolean isTexelBuffer = desc != null && desc.type() == UniformType.TEXEL_BUFFER;
             MetalPearlBuffer buf = null;
             long off = 0L;
@@ -307,7 +311,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
             }
             return;
         }
-        BindGroupLayout.UniformDescription desc = boundPipeline != null ? boundPipeline.uniformAt(index) : null;
+        CompiledRenderPipeline.CreateInfo.Uniform desc = boundPipeline != null ? boundPipeline.uniformAt(index) : null;
         String uName = desc != null ? desc.name() : null;
         if (value instanceof TextureViewAndSampler tvs) {
             if (tvs.view() instanceof MetalPearlTextureView texView && tvs.sampler() instanceof MetalPearlSampler sampler) {
@@ -343,7 +347,10 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
         if (buf == null) {
             return;
         }
-        if ("DynamicTransforms".equals(uName)) {
+        if ("TerrainVertexBuffer".equals(uName)) {
+            terrainFaces = buf;
+            terrainFacesOff = off;
+        } else if ("DynamicTransforms".equals(uName)) {
             dynTransformsBuf = buf;
             dynTransformsOff = off;
         } else if ("TerrainUniform".equals(uName)) {
@@ -389,6 +396,18 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                 seg.asSlice(0L, len).asByteBuffer().put(dup);
             }
             nativePass.bindUniformInline(MetalityFFM.PUSH_CONSTANT_SLOT, seg, len);
+        }
+    }
+
+    @Override
+    public void nextSubpass() {
+        throw new UnsupportedOperationException("Multi-subpass rendering requires Metal input attachments");
+    }
+
+    @Override
+    public void setViewport(int x, int y, int width, int height) {
+        if (!ended && !shadowCaptureOnly && !irisIntercept) {
+            nativePass.setViewport(x, y, width, height, 0.0f, 1.0f);
         }
     }
 
@@ -454,20 +473,32 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
         MetalPearlBuffer effVb1 = (boundPipeline != null && boundPipeline.hasVb1()) ? boundVb1 : null;
         long effVb1Off = effVb1 != null ? boundVb1Off : 0L;
         long effChunkOff = effChunk != null ? chunkSectionOff : 0L;
+        MetalPearlBuffer effVb0 = boundVb0;
+        long effVb0Off = boundVb0Off;
+        if (boundPipeline != null && boundPipeline.packedTerrain()) {
+            // 26.4 stores geometry in the texel buffer and section records in binding zero.
+            effVb0 = terrainFaces;
+            effVb0Off = terrainFacesOff;
+            effVb1 = boundPipeline.usesChunkSection() ? effChunk : boundVb0;
+            effVb1Off = boundPipeline.usesChunkSection() ? effChunkOff : boundVb0Off;
+            if (effVb0 == null || effVb1 == null) {
+                throw new IllegalStateException("Missing terrain buffer for " + boundPipeline.name());
+            }
+        }
         if (Mc263IrisBridge.isShadowPassActive()) {
             return Mc263IrisBridge.prepareAndBeginIrisShadowDraw(
                     boundPipeline,
-                    boundVb0, boundVb0Off,
+                    effVb0, effVb0Off,
                     effVb1, effVb1Off,
                     irisTex0, irisSamp0,
                     irisTex2, irisSamp2,
-                    effTerr, terrainUniformOff,
+                    effDyn, dynTransformsOff,
                     effChunk, effChunkOff
             );
         }
         return Mc263IrisBridge.prepareAndBeginIrisDraw(
                 boundPipeline,
-                boundVb0, boundVb0Off,
+                effVb0, effVb0Off,
                 effVb1, effVb1Off,
                 irisTex0, irisSamp0,
                 irisTex1, irisSamp1,

@@ -96,7 +96,8 @@ typedef enum MetalityPixelFormat {
     METALITY_FORMAT_RGBA32_FLOAT = 14,
     METALITY_FORMAT_RGBA16_SINT = 15,
     METALITY_FORMAT_RGBA8_SNORM = 16,
-    METALITY_FORMAT_RG8_UNORM = 17
+    METALITY_FORMAT_RG8_UNORM = 17,
+    METALITY_FORMAT_RGBA32_UINT = 18
 } MetalityPixelFormat;
 
 typedef enum MetalityUpscaleMode {
@@ -1194,7 +1195,7 @@ typedef struct MetalityIrisSamplerBinding {
     uint32_t slot;
     uint32_t kind;
     uint32_t index;
-    uint32_t flags;
+    uint32_t flags; // bits 0..3: compare, vertex, fragment, base level only
     const char* custom_name_utf8;
 } MetalityIrisSamplerBinding;
 

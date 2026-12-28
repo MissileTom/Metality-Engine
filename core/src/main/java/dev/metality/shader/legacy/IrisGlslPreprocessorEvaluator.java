@@ -28,6 +28,8 @@ import java.util.regex.Pattern;
  * </ul>
  */
 public final class IrisGlslPreprocessorEvaluator {
+    static final String MC_VERSION = "260401";
+    static final String IRIS_VERSION = "11205";
 
     private static final int MAX_INCLUDE_DEPTH = 32;
     private static final Pattern INCLUDE_PATTERN = Pattern.compile("^\\s*#include\\s+\"([^\"]+)\"\\s*(?://.*)?$");
@@ -118,8 +120,8 @@ public final class IrisGlslPreprocessorEvaluator {
     ) {
         Map<String, String> macros = new LinkedHashMap<>();
         // Platform / Iris feature defines
-        macros.put("MC_VERSION", "12104");
-        macros.put("MC_GL_VERSION", "410");
+        macros.put("MC_VERSION", MC_VERSION);
+        macros.put("MC_GL_VERSION", "41");
         macros.put("MC_GLSL_VERSION", "410");
         macros.put("MC_OS_MAC", "1");
         macros.put("MC_VENDOR_APPLE", "1");
@@ -127,9 +129,14 @@ public final class IrisGlslPreprocessorEvaluator {
         macros.put("MC_SHADOW_QUALITY", "1.0");
         macros.put("MC_HAND_DEPTH", "0.125");
         macros.put("IS_IRIS", "1");
-        macros.put("IRIS_VERSION", "10808");
+        macros.put("IRIS_VERSION", IRIS_VERSION);
+        macros.put("EUPHORIA_PATCHES_UNIFORMS", "1");
+        macros.put("EUPHORIA_PATCHES_IS_CURRENT_BIOME_MODDED_UNIFORM", "1");
+        macros.put("EUPHORIA_PATCHES_FROZEN_TIME_OFFSET_UNIFORM", "1");
+        macros.put("EUPHORIA_PATCHES_CURRENT_DAY_MILLIS_UNIFORM", "1");
         macros.put("IRIS_FEATURE_SEPARATE_HARDWARE_SAMPLERS", "1");
         macros.put("IRIS_FEATURE_ENTITY_TRANSLUCENT", "1");
+        macros.put("IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE", "1");
         macros.put("MC_NORMAL_MAP", "1");
         macros.put("MC_SPECULAR_MAP", "1");
         macros.put("METALITY_APPLE_SILICON", "1");
@@ -290,6 +297,34 @@ public final class IrisGlslPreprocessorEvaluator {
         processRawSource(archive, filePath, raw, depth, includeStack, stack, macros, optionKinds, overriddenKeys, outWithComments, outCode);
     }
 
+    // Iris declares shadowDistance as a GLSL constant, not a #define. Keep the
+    // camera directive and the compiled declaration on the same validated value.
+    private static String applyShadowDistanceChoice(String line, String requested) {
+        if (requested == null) {
+            return line;
+        }
+        Matcher declaration = CONST_SHADOW_DIST.matcher(line);
+        if (!declaration.find() || !line.substring(0, declaration.start()).isBlank()
+                || declaration.group(1).equals(requested)) {
+            return line;
+        }
+        String annotation = line.substring(declaration.end()).stripLeading();
+        if (!annotation.startsWith("//") || !requested.matches("[0-9]+(?:\\.[0-9]*)?")) {
+            return line;
+        }
+        String choices = annotation.substring(2).stripLeading();
+        int end = choices.indexOf(']');
+        if (!choices.startsWith("[") || end < 2) {
+            return line;
+        }
+        for (String value : choices.substring(1, end).trim().split("\\s+")) {
+            if (value.equals(requested)) {
+                return line.substring(0, declaration.start(1)) + requested + line.substring(declaration.end(1));
+            }
+        }
+        return line;
+    }
+
     private static void processRawSource(
             ShaderPackArchive archive,
             String filePath,
@@ -315,6 +350,9 @@ public final class IrisGlslPreprocessorEvaluator {
             // Preserve raw line for comment-embedded directive extraction when branch is active
             boolean branchActive = isStackActive(stack);
             if (branchActive) {
+                if (!inBlockComment && line.contains("shadowDistance") && overriddenKeys.contains("shadowDistance")) {
+                    line = applyShadowDistanceChoice(line, macros.get("shadowDistance"));
+                }
                 outWithComments.append(line).append('\n');
             }
 

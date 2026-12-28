@@ -36,8 +36,12 @@ public final class MetalGpuDevice implements AutoCloseable {
     private boolean frameOpen = false;
 
     public MetalGpuDevice(Path gameDir, boolean enableEdr) throws Exception {
+        this(gameDir, enableEdr, true);
+    }
+
+    public MetalGpuDevice(Path gameDir, boolean enableEdr, boolean persistPipelineArchive) throws Exception {
         this(MetalityFFM.loadFromClasspath(gameDir.resolve("cache").resolve("metality")),
-                gameDir.resolve("cache").resolve("metality"), enableEdr);
+                persistPipelineArchive ? gameDir.resolve("cache").resolve("metality") : null, enableEdr);
     }
 
     public MetalGpuDevice(MetalityFFM ffm, Path psoCacheDir, boolean enableEdr) {

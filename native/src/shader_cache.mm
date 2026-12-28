@@ -32,6 +32,7 @@ MTLPixelFormat to_mtl_pixel_format(MetalityPixelFormat fmt) {
             return MTLPixelFormatR8Sint;
         case METALITY_FORMAT_R32_SINT:
             return MTLPixelFormatR32Sint;
+        case METALITY_FORMAT_RGBA32_UINT: return MTLPixelFormatRGBA32Uint;
         case METALITY_FORMAT_RGBA32_FLOAT:
             return MTLPixelFormatRGBA32Float;
         case METALITY_FORMAT_RGBA16_SINT:

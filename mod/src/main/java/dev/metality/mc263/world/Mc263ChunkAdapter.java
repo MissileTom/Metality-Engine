@@ -611,9 +611,9 @@ public final class Mc263ChunkAdapter {
                             chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz),
                             chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, lx, lz)
                     );
-                    startY = Mth.clamp(Math.min(rawSurf + 1, highestPossibleY), minY, maxY);
+                    startY = Math.clamp(Math.min(rawSurf + 1, highestPossibleY), minY, maxY);
                 } else {
-                    startY = Mth.clamp(highestPossibleY, minY, maxY);
+                    startY = Math.clamp(highestPossibleY, minY, maxY);
                 }
                 int solidTopEnc = 0;
                 int leafTopEnc = 0;
@@ -632,22 +632,22 @@ public final class Mc263ChunkAdapter {
                     BlockState bs = sec.getBlockState(lx, wy & 15, lz);
                     int cls = classifyHeightmapBlockClassFast(bs);
                     if (cls == 3) {
-                        int encLeaf = Mth.clamp((wy + 1) + 1024, 1, 4095);
+                        int encLeaf = Math.clamp((wy + 1) + 1024, 1, 4095);
                         if (encLeaf > leafTopEnc) {
                             leafTopEnc = encLeaf;
                         }
                     } else if (cls == 2) {
-                        solidTopEnc = Mth.clamp((wy + 1) + 1024, 1, 4095);
+                        solidTopEnc = Math.clamp((wy + 1) + 1024, 1, 4095);
                         break;
                     } else if (cls == 4) {
-                        solidTopEnc = Mth.clamp(wy + 1024, 1, 4095);
+                        solidTopEnc = Math.clamp(wy + 1024, 1, 4095);
                         break;
                     }
                 }
 
                 int packed = solidTopEnc;
                 if (solidTopEnc > 0 && leafTopEnc > solidTopEnc) {
-                    int delta = Mth.clamp(((leafTopEnc - solidTopEnc) + 1) >> 1, 1, 15);
+                    int delta = Math.clamp(((leafTopEnc - solidTopEnc) + 1) >> 1, 1, 15);
                     packed = solidTopEnc | (delta << 12);
                 }
                 hmap[rowBase + lx] = (short) packed;
@@ -989,8 +989,8 @@ public final class Mc263ChunkAdapter {
                 return lavaId;
             }
             if (fs.is(FluidTags.WATER)) {
-                int amount = Mth.clamp(fs.getAmount(), 1, 8);
-                boolean falling = fs.hasProperty(FlowingFluid.FALLING) && fs.getValue(FlowingFluid.FALLING);
+                int amount = Math.clamp(fs.getAmount(), 1, 8);
+                boolean falling = fs.isFalling();
                 int waterCode = falling ? 9 : amount;
                 String waterKey = "minecraft:water#h" + waterCode;
                 int resolvedWater = registry.resolveId(waterKey);
@@ -1515,7 +1515,22 @@ public final class Mc263ChunkAdapter {
             int originZ,
             MemorySegment out256x128x256
     ) {
-        out256x128x256.fill((byte) 0);
+        stageMaterialColumns(level, blockIdMap, originX, originY, originZ, out256x128x256, 0, 256, 0, 0, 0);
+    }
+
+    /** Shift existing material data, then refresh incoming sections and the scheduled columns. */
+    public static void stageMaterialColumns(
+            net.minecraft.client.multiplayer.ClientLevel level,
+            Map<String, Integer> blockIdMap,
+            int originX, int originY, int originZ,
+            MemorySegment out256x128x256, int first, int end,
+            int dx, int dy, int dz
+    ) {
+        java.util.Objects.checkFromToIndex(first, end, 256);
+        var window = new MaterialWindow(dx, dy, dz);
+        boolean full = first == 0 && end == 256;
+        if (full) out256x128x256.fill((byte) 0);
+        else window.slide(out256x128x256);
         if (level == null || blockIdMap == null || blockIdMap.isEmpty()) {
             return;
         }
@@ -1524,43 +1539,52 @@ public final class Mc263ChunkAdapter {
         int baseChunkZ = originZ >> 4;
         int minSecY = level.getMinSectionY();
 
-        for (int czOff = 0; czOff < 16; ++czOff) {
+        for (int column = 0; column < 256; column++) {
+            int czOff = column >> 4;
+            int cxOff = column & 15;
             int chunkZ = baseChunkZ + czOff;
-            for (int cxOff = 0; cxOff < 16; ++cxOff) {
-                int chunkX = baseChunkX + cxOff;
-                LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
-                if (chunk == null) {
+            int chunkX = baseChunkX + cxOff;
+            int slot = MaterialWindow.slot(chunkX, chunkZ);
+            int mask = slot >= first && slot < end ? 0xff : window.exposed(cxOff, czOff);
+            if (mask == 0) continue;
+            if (!full) {
+                for (int y = 0; y < 8; y++) {
+                    if ((mask & (1 << y)) != 0) MaterialWindow.clear(out256x128x256, cxOff, y, czOff);
+                }
+            }
+            LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
+            if (chunk == null) {
+                continue;
+            }
+            LevelChunkSection[] sections = chunk.getSections();
+            for (int syOff = 0; syOff < 8; ++syOff) {
+                if ((mask & (1 << syOff)) == 0) continue;
+                int secY = (originY >> 4) + syOff;
+                int secIdx = secY - minSecY;
+                if (secIdx < 0 || secIdx >= sections.length) {
                     continue;
                 }
-                LevelChunkSection[] sections = chunk.getSections();
-                for (int syOff = 0; syOff < 8; ++syOff) {
-                    int secY = (originY >> 4) + syOff;
-                    int secIdx = secY - minSecY;
-                    if (secIdx < 0 || secIdx >= sections.length) {
-                        continue;
-                    }
-                    LevelChunkSection section = sections[secIdx];
-                    if (section == null || section.hasOnlyAir()) {
-                        continue;
-                    }
-                    int gridXBase = cxOff << 4;
-                    int gridYBase = syOff << 4;
-                    int gridZBase = czOff << 4;
-                    for (int ly = 0; ly < 16; ++ly) {
-                        int gy = gridYBase + ly;
-                        int yRow = gy * 256;
-                        for (int lz = 0; lz < 16; ++lz) {
-                            int gz = gridZBase + lz;
-                            int baseIdx = (yRow + gz) * 256 + gridXBase;
-                            for (int lx = 0; lx < 16; ++lx) {
-                                BlockState st = section.getBlockState(lx, ly, lz);
-                                if (st.isAir()) {
-                                    continue;
-                                }
-                                int mapped = lookupIrisIdFast(st, cache, blockIdMap);
-                                if (mapped > 0) {
-                                    out256x128x256.set(ValueLayout.JAVA_SHORT, ((long) (baseIdx + lx)) << 1L, (short) mapped);
-                                }
+                LevelChunkSection section = sections[secIdx];
+                if (section == null || section.hasOnlyAir()) {
+                    continue;
+                }
+                int gridXBase = cxOff << 4;
+                int gridYBase = syOff << 4;
+                int gridZBase = czOff << 4;
+                for (int ly = 0; ly < 16; ++ly) {
+                    int gy = gridYBase + ly;
+                    int yRow = gy * 256;
+                    for (int lz = 0; lz < 16; ++lz) {
+                        int gz = gridZBase + lz;
+                        int baseIdx = (yRow + gz) * 256 + gridXBase;
+                        for (int lx = 0; lx < 16; ++lx) {
+                            BlockState st = section.getBlockState(lx, ly, lz);
+                            if (st.isAir()) {
+                                continue;
+                            }
+                            int mapped = lookupIrisIdFast(st, cache, blockIdMap);
+                            if (mapped > 0) {
+                                out256x128x256.set(ValueLayout.JAVA_SHORT, ((long) (baseIdx + lx)) << 1L, (short) mapped);
                             }
                         }
                     }
@@ -1568,7 +1592,6 @@ public final class Mc263ChunkAdapter {
             }
         }
     }
-
     private static synchronized int[] getOrRebuildIrisIdCache(Map<String, Integer> blockIdMap) {
         if (cachedIrisBlockMapRef != blockIdMap) {
             Arrays.fill(stateIdToIrisBlockIdCache, -1);

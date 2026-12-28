@@ -7,6 +7,9 @@ package dev.metality.spi;
 @FunctionalInterface
 public interface GlslSpirvTranspilerSpi {
 
+    /** True only if independent calls are safe away from the render thread. */
+    default boolean supportsConcurrentTranslation() { return false; }
+
     enum ShaderStage {
         VERTEX,
         FRAGMENT,

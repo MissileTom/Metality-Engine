@@ -1,7 +1,6 @@
 package dev.metality.mc263.mixin;
 
 import dev.metality.mc263.gui.MetalityTelemetryHud;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.Hud;
@@ -26,7 +25,7 @@ public abstract class HudMixin {
     private Minecraft minecraft;
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))
-    private void metality$renderTelemetryHud(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
+    private void metality$renderTelemetryHud(GuiGraphicsExtractor graphics, CallbackInfo ci) {
         if (!this.isHidden && !this.minecraft.getDebugOverlay().showDebugScreen()) {
             MetalityTelemetryHud.extractRenderState(graphics, this.minecraft);
         }

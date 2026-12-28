@@ -1,5 +1,7 @@
 package dev.metality.mc263.renderpearl;
 
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
@@ -37,10 +39,11 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
     private final int topology;
     private final boolean quads;
     private final boolean triangleFan;
-    private final List<BindGroupLayout.UniformDescription> uniforms;
+    private final List<CompiledRenderPipeline.CreateInfo.Uniform> uniforms;
     private final boolean usesTerrainUniform;
     private final boolean usesDynamicTransforms;
     private final boolean usesChunkSection;
+    private final boolean packedTerrain;
     private final boolean hasVb1;
     private final int dynTransformsIndex;
     private final int sampler0Index;
@@ -75,7 +78,7 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
             int topology,
             boolean quads,
             boolean triangleFan,
-            List<BindGroupLayout.UniformDescription> uniforms,
+            List<CompiledRenderPipeline.CreateInfo.Uniform> uniforms,
             MetalityFFM.VertexBufferLayoutDesc[] vbLayouts,
             MetalityFFM.VertexAttributeDesc[] attributes,
             int[] defaultColorFormats,
@@ -116,6 +119,7 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
         this.usesTerrainUniform = hasTerrain;
         this.usesDynamicTransforms = hasDyn;
         this.usesChunkSection = hasChunkSec;
+        this.packedTerrain = this.uniforms.stream().anyMatch(u -> "TerrainVertexBuffer".equals(u.name()));
         this.dynTransformsIndex = dynIdx;
         this.sampler0Index = samp0Idx;
         this.vbLayouts = vbLayouts;
@@ -159,24 +163,26 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
         getOrCreatePso(defaultColorFormats, defaultDepthFormat);
     }
 
-    public static BackendRenderPipeline.Pending beginCompile(MetalGpuDevice metalDevice, BackendRenderPipeline.CreateInfo info) {
-        return () -> compileNow(metalDevice, info);
+    public static BackendRenderPipeline.Pending beginCompile(MetalGpuDevice metalDevice, CompiledRenderPipeline.CreateInfo info) {
+        // RenderPearl owns the SPIR-V storage only for the duration of compilePipeline.
+        MetalRenderPipeline pipeline = compileNow(metalDevice, info);
+        return () -> pipeline;
     }
 
-    private static MetalRenderPipeline compileNow(MetalGpuDevice metalDevice, BackendRenderPipeline.CreateInfo info) {
+    private static MetalRenderPipeline compileNow(MetalGpuDevice metalDevice, CompiledRenderPipeline.CreateInfo info) {
         long vsLib = 0L;
         long fsLib = 0L;
         String vsEntry = "main0";
         String fsEntry = "main0";
 
-        for (BackendRenderPipeline.CreateInfo.Shader sh : info.shaders()) {
-            String msl = SpvcMslShaderBridge.transpileSpvToMsl(sh.module());
+        for (var sh : info.shaders()) {
+            String msl = SpvcMslShaderBridge.transpileSpvToMsl(sh);
             String entry = SpvcMslShaderBridge.mapMslEntryPoint(sh.entryPoint());
             long lib = metalDevice.compileMslLibrary(info.name() + ":" + sh.name(), msl, true);
-            if (sh.module().type() == ShaderType.VERTEX) {
+            if (sh.type() == ShaderType.VERTEX) {
                 vsLib = lib;
                 vsEntry = entry;
-            } else if (sh.module().type() == ShaderType.FRAGMENT) {
+            } else if (sh.type() == ShaderType.FRAGMENT) {
                 fsLib = lib;
                 fsEntry = entry;
             }
@@ -196,9 +202,9 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
             ColorTargetState ct = colorTargets.get(i);
             blendModes[i] = MetalFormatMapper.mapBlendMode(ct.blendFunction());
             writeMasks[i] = ct.writeMask();
-            defaultColorFormats[i] = ct.format() != null
-                    ? MetalFormatMapper.mapPixelFormat(ct.format())
-                    : MetalityFFM.FORMAT_RGBA8_UNORM;
+            int attachment = info.subpass().colorAttachments().getByte(i);
+            defaultColorFormats[i] = MetalFormatMapper.mapPixelFormat(
+                    info.subpass().renderPassLayout().attachmentFormats().get(attachment));
         }
 
         DepthStencilState dss = info.depthStencilState();
@@ -206,9 +212,9 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
         boolean depthWrite = dss != null && dss.writeDepth();
         float depthBiasConstant = dss != null ? dss.depthBiasConstant() : 0.0f;
         float depthBiasSlope = dss != null ? dss.depthBiasScaleFactor() : 0.0f;
-        int defaultDepthFormat = (depthWrite || depthCompare != MetalityFFM.DEPTH_ALWAYS)
-                ? MetalityFFM.FORMAT_DEPTH32_FLOAT
-                : 0;
+        int depthIndex = info.subpass().depthStencilAttachment();
+        int defaultDepthFormat = depthIndex < 0 ? 0 : MetalFormatMapper.mapPixelFormat(
+                info.subpass().renderPassLayout().attachmentFormats().get(depthIndex));
 
         int cullMode = info.cull() ? MetalityFFM.CULL_BACK : MetalityFFM.CULL_NONE;
         boolean wireframe = info.polygonMode() == PolygonMode.WIREFRAME;
@@ -217,14 +223,14 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
         boolean isQuads = primTopo == PrimitiveTopology.QUADS;
         boolean isTriangleFan = primTopo == PrimitiveTopology.TRIANGLE_FAN;
 
-        List<BackendRenderPipeline.CreateInfo.VertexBuffer> rawVbs = info.vertexBuffers();
+        List<CompiledRenderPipeline.CreateInfo.VertexBuffer> rawVbs = info.vertexBuffers();
         MetalityFFM.VertexBufferLayoutDesc[] vbDescs = new MetalityFFM.VertexBufferLayoutDesc[rawVbs.size()];
         for (int i = 0; i < rawVbs.size(); ++i) {
             var vb = rawVbs.get(i);
             vbDescs[i] = new MetalityFFM.VertexBufferLayoutDesc(vb.bufferSlot(), vb.stride(), vb.stepRate());
         }
 
-        List<BackendRenderPipeline.CreateInfo.AttribBinding> rawAttrs = info.attribBindings();
+        List<CompiledRenderPipeline.CreateInfo.AttribBinding> rawAttrs = info.attribBindings();
         MetalityFFM.VertexAttributeDesc[] attrDescs = new MetalityFFM.VertexAttributeDesc[rawAttrs.size()];
         for (int i = 0; i < rawAttrs.size(); ++i) {
             var attr = rawAttrs.get(i);
@@ -297,7 +303,7 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
         });
     }
 
-    public BindGroupLayout.UniformDescription uniformAt(int index) {
+    public CompiledRenderPipeline.CreateInfo.Uniform uniformAt(int index) {
         return (index >= 0 && index < uniforms.size()) ? uniforms.get(index) : null;
     }
 
@@ -345,7 +351,7 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
         return attributes;
     }
 
-    public List<BindGroupLayout.UniformDescription> uniforms() {
+    public List<CompiledRenderPipeline.CreateInfo.Uniform> uniforms() {
         return uniforms;
     }
 
@@ -356,6 +362,8 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
     public boolean usesDynamicTransforms() {
         return usesDynamicTransforms;
     }
+
+    public boolean packedTerrain() { return packedTerrain; }
 
     public boolean usesChunkSection() {
         return usesChunkSection;

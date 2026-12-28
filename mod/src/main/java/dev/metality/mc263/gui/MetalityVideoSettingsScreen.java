@@ -301,7 +301,7 @@ public final class MetalityVideoSettingsScreen extends Screen {
         // Shaders tab layout sync
         if (shaderSearchBox != null) {
             boolean showSearch = (this.activeTab == Tab.SHADERS) && (this.discoveredPacks.size() >= 8);
-            shaderSearchBox.visible = showSearch;
+            shaderSearchBox.setVisible(showSearch);
             shaderSearchBox.active = showSearch;
             int swW = Math.min(108, Math.max(82, this.listW / 3));
             int searchX = this.listX + 8 + swW + 6;
@@ -637,19 +637,6 @@ public final class MetalityVideoSettingsScreen extends Screen {
                 null
         ));
 
-        ActionOptionRow flushRow[] = new ActionOptionRow[1];
-        flushRow[0] = new ActionOptionRow(
-                minecraft,
-                Component.translatable("metality.opt.flush_pso"),
-                Component.translatable("metality.opt.flush_pso.desc"),
-                Component.translatable("metality.opt.flush_pso.btn"),
-                () -> {
-                    MetalDeviceBackend.activeInstance().ifPresent(b -> b.metalDevice().flushPipelineCache());
-                    flushRow[0].setStatusFeedback(Component.translatable("metality.opt.flush_pso.done").getString());
-                }
-        );
-        currentRows.add(flushRow[0]);
-
         ActionOptionRow resetEngineRow[] = new ActionOptionRow[1];
         resetEngineRow[0] = new ActionOptionRow(
                 minecraft,
@@ -938,9 +925,9 @@ public final class MetalityVideoSettingsScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void extractBackground(GuiGraphicsExtractor g) {
         if (this.minecraft.level == null) {
-            this.extractPanorama(g, partialTick);
+            this.extractPanorama(g);
             g.fill(0, 0, this.width, this.height, MetalityUiTheme.BG_SCRIM_MENU);
         } else if (activeTab == Tab.SHADERS) {
             g.fill(0, 0, this.width, this.height, 0x34070B11);
@@ -951,7 +938,9 @@ public final class MetalityVideoSettingsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
         computeLayout();
 
         // Top Header Bar
@@ -972,7 +961,7 @@ public final class MetalityVideoSettingsScreen extends Screen {
         renderInspector(g, hoveredRow);
         renderFooter(g, mouseX, mouseY);
 
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+        super.extractRenderState(g);
     }
 
     private void renderHeaderStatusPill(GuiGraphicsExtractor g) {
@@ -1482,7 +1471,7 @@ public final class MetalityVideoSettingsScreen extends Screen {
         double my = event.y();
         int button = event.button();
 
-        if (activeTab == Tab.SHADERS && shaderSearchBox != null && shaderSearchBox.visible) {
+        if (activeTab == Tab.SHADERS && shaderSearchBox != null && shaderSearchBox.isVisible()) {
             int searchX = masterSwitchRect[0] + masterSwitchRect[2] + 6;
             int searchW = Math.max(60, listX + listW - 8 - searchX);
             if (mx >= searchX && mx < searchX + searchW && my >= listY + 8 && my < listY + 32) {
@@ -1738,7 +1727,7 @@ public final class MetalityVideoSettingsScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (activeTab == Tab.SHADERS && shaderSearchBox != null && shaderSearchBox.visible && shaderSearchBox.isFocused()) {
+        if (activeTab == Tab.SHADERS && shaderSearchBox != null && shaderSearchBox.isVisible() && shaderSearchBox.isFocused()) {
             if (event.key() == InputConstants.KEY_ESCAPE) {
                 if (!shaderSearchBox.getValue().isEmpty()) {
                     shaderSearchBox.setValue("");
