@@ -496,7 +496,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                     effChunk, effChunkOff
             );
         }
-        return Mc263IrisBridge.prepareAndBeginIrisDraw(
+        boolean begun = Mc263IrisBridge.prepareAndBeginIrisDraw(
                 boundPipeline,
                 effVb0, effVb0Off,
                 effVb1, effVb1Off,
@@ -509,6 +509,14 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                 isIndexed,
                 instanceCount
         );
+        if (begun) {
+            // Breaking cracks and decals share their depth with the block below them.
+            lastDepthBiasConst = boundPipeline.depthBiasConstant();
+            lastDepthBiasSlope = boundPipeline.depthBiasSlope();
+            hasDepthBias = true;
+            nativePass.setDepthBias(lastDepthBiasConst, lastDepthBiasSlope);
+        }
+        return begun;
     }
 
     @Override

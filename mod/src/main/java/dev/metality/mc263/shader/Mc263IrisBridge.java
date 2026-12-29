@@ -909,9 +909,7 @@ public final class Mc263IrisBridge {
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_TRANS)
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_GLOW);
         boolean solidHsr = isSolidTerrain
-                || (!isTranslucent && !isText && !isEntityLike
-                && !pName.contains("cutout") && !pName.contains("particle")
-                && !pName.contains("armor") && !pName.contains("item"));
+                || (!isTranslucent && !isText && !isEntityLike && usesOpaqueProgram(pName));
         int drawBlendMode;
         if (isSolidTerrain) {
             drawBlendMode = MetalityFFM.BLEND_OPAQUE;
@@ -1152,6 +1150,12 @@ public final class Mc263IrisBridge {
             case LegacyIrisRuntimePack.SLOT_WEATHER -> 21;
             default -> 0;
         };
+    }
+
+    /** False when the program must keep its alpha test, because the opaque variant drops every discard. */
+    static boolean usesOpaqueProgram(String pName) {
+        return !pName.contains("cutout") && !pName.contains("particle")
+                && !pName.contains("armor") && !pName.contains("item") && !pName.contains("crumbling");
     }
 
     public static int mapPipelineToGbufferSlot(String pName) {
