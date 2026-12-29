@@ -53,6 +53,7 @@ You can delete the new profile later. That also deletes any single-player worlds
 
 - The first time you join a world, the game freezes for about 5 to 10 seconds. That is normal. We measured it on the bigger Mac, so a Neo may take longer. Then wait a minute before you use your first portal.
 - The other player's hand can look empty while they hold something. The item appears once they use it or rejoin. Hits still work.
+- If joining the server fails with "Network Protocol Error", join again. That is a rare server fault, not your setup.
 - For the best speed, plug the Mac in and turn off Low Power Mode (System Settings, then Battery).
 - Do not add Iris or Sodium to the new profile. The game will refuse to start. Take that mod out again, even if the message suggests replacing Metality.
 - FullBright is installed but switched off, because it changes how the shaders look.
