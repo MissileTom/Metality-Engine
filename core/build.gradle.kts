@@ -44,6 +44,7 @@ val configureNativeMetalCore by tasks.registering(Exec::class) {
 }
 
 val buildNativeMetalCore by tasks.registering(Exec::class) {
+    inputs.property("engineVersion", engineVersion) // Compiled into the library, so a version change must rebuild it.
     dependsOn(configureNativeMetalCore)
     inputs.dir(nativeSrcDir.resolve("include"))
     inputs.dir(nativeSrcDir.resolve("src"))

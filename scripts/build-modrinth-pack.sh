@@ -8,12 +8,12 @@ commit="$(git -C "$repo" rev-parse --verify "$1^{commit}")"
 mkdir -p "$2"; out="$(cd "$2" && pwd)"
 java="${JAVA_HOME:-/opt/homebrew/opt/openjdk@25}/bin/java"
 work="$(mktemp -d)"
-trap 'git -C "$repo" worktree remove --force "$work/src" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'cd "$repo"; git worktree remove --force "$work/src" 2>/dev/null || true; rm -rf "$work"' EXIT
 git -C "$repo" worktree add --quiet --detach "$work/src" "$commit"
 cd "$work/src"
 [[ -f scripts/BuildModrinthPack.java ]] || { echo "Commit $commit does not contain the pack builder" >&2; exit 1; }
 value() { sed -n "s/^$1=//p" gradle.properties; }
-gradle --console=plain -q :mod:jar
+gradle --console=plain -q :mod:jar >"$work/build.log" 2>&1 || { tail -40 "$work/build.log" >&2; exit 1; }
 version="$(value mod_version)"
 name="Metality-Unbound-$version-${commit:0:7}.mrpack"
 "$java" scripts/BuildModrinthPack.java "mod/build/libs/metality-mc$(value minecraft_version)-$version.jar" "$out/$name"
