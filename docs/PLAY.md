@@ -56,4 +56,5 @@ You can delete the new profile later. That also deletes any single-player worlds
 - If joining the server fails with "Network Protocol Error", join again. That is a rare server fault, not your setup.
 - For the best speed, plug the Mac in and turn off Low Power Mode (System Settings, then Battery).
 - Do not add Iris or Sodium to the new profile. The game will refuse to start. Take that mod out again, even if the message suggests replacing Metality.
+- Do not update the mods in the new profile, even if the Modrinth App offers it. These exact versions were tested together.
 - FullBright is installed but switched off, because it changes how the shaders look.
