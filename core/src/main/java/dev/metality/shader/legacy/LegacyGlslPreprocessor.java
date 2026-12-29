@@ -225,9 +225,14 @@ public final class LegacyGlslPreprocessor {
         }
 
         if (stage == ShaderStage.VERTEX && passKind == PassKind.GBUFFER_GENERAL) {
-            expanded = "out vec2 _m_glintCoord;\n" + expanded;
-        } else if (stage == ShaderStage.FRAGMENT && GLINT_CALL_PATTERN.matcher(expanded).find()) {
-            expanded = glintFunctions(passKind) + expanded;
+            expanded = "out vec2 _m_glintCoord;\nflat out vec4 _m_entityColor;\n" + expanded;
+        } else if (stage == ShaderStage.FRAGMENT) {
+            if (GLINT_CALL_PATTERN.matcher(expanded).find()) {
+                expanded = glintFunctions(passKind) + expanded;
+            }
+            if (passKind == PassKind.GBUFFER_GENERAL && expanded.contains("entityColor")) {
+                expanded = "flat in vec4 _m_entityColor;\n" + expanded;
+            }
         }
 
         List<SamplerBindingSpec> samplerBindings = new ArrayList<>();
@@ -686,6 +691,9 @@ public final class LegacyGlslPreprocessor {
         header.append("mat4 _metality_TexMats[8];\n");
         header.append("#define _metality_TextureMatrix _metality_TexMats\n");
         header.append("#define _metality_NormalMatrix mat3(_metality_ModelViewMatrix)\n");
+        if (passKind != PassKind.GBUFFER_GENERAL) {
+            header.append("#define _m_entityColor _metality_EntityColor\n");
+        }
         header.append("vec4 _metality_FogColor4() { return vec4(_m_fogCol_fogStart.rgb, 1.0); }\n");
 
         // Seed Iris 1.6+ implicit globals so shaders using them without `uniform` declarations compile cleanly
@@ -823,6 +831,13 @@ public final class LegacyGlslPreprocessor {
         lines = new ArrayList<>(lines);
         lines.add("    _m_glintCoord = (_metality_TextureMatrix0 * vec4((_metality_DrawMeta.w & "
                 + IrisUniformLayout.DRAW_GLINT_SPECIAL + ") != 0 ? _m_f2(_m_w + 8u) : _m_uv0, 0.0, 1.0)).xy;");
+        // Vanilla's overlay table: rows below 8 tint red (hurt), the others whiten by column (a creeper about to explode).
+        lines.add("    _m_entityColor = _metality_EntityColor;");
+        lines.add("    if (_m_fmt == 2u) {");
+        lines.add("        vec2 _m_uv1 = _m_s16x2(_vboWords[_m_w + 6u]);");
+        lines.add("        _m_entityColor = _m_uv1.y < 8.0 ? vec4(1.0, 0.0, 0.0, 77.0 / 255.0) : vec4(1.0, 1.0, 1.0, _m_uv1.x * 0.05);");
+        lines.add("        if (_m_entityColor.a == 0.0) _m_entityColor.rgb = vec3(0.0);");
+        lines.add("    }");
         return lines;
     }
 

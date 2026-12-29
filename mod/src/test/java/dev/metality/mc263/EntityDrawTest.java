@@ -27,8 +27,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Since 26.4 one draw paints an enchanted item and its shimmer. The item must keep its own picture under the shimmer. */
-final class EnchantmentGlintTest {
+/** Since 26.4 one draw paints an enchanted item and its shimmer. The same vertices also carry the hurt and explosion tint. */
+final class EntityDrawTest {
     private static final int SIZE = 16;
     private static final int[] RED = {255, 0, 0}, GREEN = {0, 255, 0}, RED_SHIMMER = {255, 0, 64}, GREEN_SHIMMER = {0, 255, 64};
 
@@ -52,9 +52,11 @@ final class EnchantmentGlintTest {
         Files.writeString(shaders.resolve("gbuffers_entities.fsh"), """
                 #version 120
                 uniform sampler2D tex;
+                uniform vec4 entityColor;
                 varying vec2 uv;
                 void main() {
                     vec4 color = texture2D(tex, uv);
+                    color.rgb = mix(color.rgb, entityColor.rgb, entityColor.a);
                     #ifdef IRIS_INLINE_GLINT
                     if (mc_hasGlint()) {
                         vec3 glint = mc_sampleGlint();
@@ -89,27 +91,37 @@ final class EnchantmentGlintTest {
 
     @Test
     void anItemWithoutShimmerFollowsItsTextureMatrix() {
-        assertPicture(draw("item_cutout", false), GREEN, RED);
+        assertPicture(draw("item_cutout", false, 0, 10), GREEN, RED);
     }
 
     @Test
     void shimmerMovesWithoutMovingTheItem() {
-        assertPicture(draw("item_cutout_glint", false), RED_SHIMMER, GREEN);
+        assertPicture(draw("item_cutout_glint", false, 0, 10), RED_SHIMMER, GREEN);
     }
 
     @Test
     void specialShimmerHasItsOwnCoordinates() {
-        assertPicture(draw("item_cutout_glint_special", true), RED_SHIMMER, GREEN_SHIMMER);
+        assertPicture(draw("item_cutout_glint_special", true, 0, 10), RED_SHIMMER, GREEN_SHIMMER);
+    }
+
+    @Test
+    void aHurtMobTurnsRed() {
+        assertPicture(draw("entity_solid", false, 0, 3), new int[] {77, 178, 0}, RED);
+    }
+
+    @Test
+    void anExplodingCreeperTurnsWhite() {
+        assertPicture(draw("entity_solid", false, 8, 10), new int[] {102, 255, 102}, new int[] {255, 102, 102});
     }
 
     /** The item is red then green, the shimmer black then blue, and the texture matrix shifts by half a picture. */
-    private int[][] draw(String pipeline, boolean special) {
+    private int[][] draw(String pipeline, boolean special, int overlayU, int overlayV) {
         int words = special ? 11 : 9;
         try (var item = halves(0xFF0000FF, 0xFF00FF00);
              var shimmer = halves(0xFF000000, 0xFFFF0000);
              var out = gpu.createTexture(SIZE, SIZE, 1, MetalityFFM.FORMAT_RGBA8_UNORM,
                      MetalityFFM.TEX_USAGE_RENDER_TARGET | MetalityFFM.TEX_USAGE_SAMPLED);
-             var quad = quad(special);
+             var quad = quad(special, overlayU | overlayV << 16);
              var readback = gpu.createBuffer(SIZE * SIZE * 4L, false);
              var arena = Arena.ofConfined()) {
             MemorySegment frame = arena.allocate(2192L, 16L), draw = arena.allocate(512L, 16L);
@@ -154,11 +166,11 @@ final class EnchantmentGlintTest {
         return texture;
     }
 
-    private MetalGpuBuffer quad(boolean special) {
+    private MetalGpuBuffer quad(boolean special, int overlay) {
         var data = ByteBuffer.allocateDirect(6 * 44).order(ByteOrder.LITTLE_ENDIAN);
         for (int corner : new int[] {0, 1, 2, 2, 1, 3}) {
             float u = corner & 1, v = corner >> 1;
-            data.putFloat(u * 2 - 1).putFloat(v * 2 - 1).putFloat(0).putInt(-1).putFloat(u).putFloat(v).putInt(0).putInt(0);
+            data.putFloat(u * 2 - 1).putFloat(v * 2 - 1).putFloat(0).putInt(-1).putFloat(u).putFloat(v).putInt(overlay).putInt(0);
             if (special) data.putFloat(0.25f).putFloat(0.5f);
             data.put((byte) 0).put((byte) 0).put((byte) 127).put((byte) 0);
         }

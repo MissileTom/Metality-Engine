@@ -170,7 +170,7 @@ public final class IrisUniformLayout {
             Map.entry("cameraPositionInt", "(_m_camInt.xyz)"),
             Map.entry("previousCameraPositionInt", "(_m_prevCamInt.xyz)"),
             // Per-draw uniforms
-            Map.entry("entityColor", "(_metality_EntityColor)"),
+            Map.entry("entityColor", "_m_entityColor"),
             Map.entry("alphaTestRef", "(_metality_ChunkOffsetAndAlphaRef.w)"),
             Map.entry("renderStage", "(_metality_DrawMeta.x)"),
             Map.entry("entityId", "(_metality_DrawMeta.y)"),
