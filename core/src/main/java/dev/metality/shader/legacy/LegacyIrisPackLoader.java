@@ -110,7 +110,7 @@ public final class LegacyIrisPackLoader {
         }
     }
 
-    private record ProgramPassSpec(
+    record ProgramPassSpec(
             String name,
             int stageKind,
             int gbufferSlot,
@@ -119,7 +119,7 @@ public final class LegacyIrisPackLoader {
             String fragmentPath
     ) {}
 
-    private record PreparedPass(
+    record PreparedPass(
             ProgramPassSpec spec,
             LegacyGlslPreprocessor.VaryingLocationTable varyings,
             PreprocessResult vsSolid,
@@ -128,7 +128,20 @@ public final class LegacyIrisPackLoader {
             PreprocessResult fsCutout
     ) {}
 
+    /** Everything a load derives from pack text, options and dimension alone. Never changed after it is built. */
+    record PreparedPack(IrisPropertiesAndOptionParser.ParsedMetadata meta, List<PreparedPass> passes) {}
+
     private LegacyIrisPackLoader() {}
+
+    static PreparedPack prepareAll(ShaderPackArchive archive, Map<String, String> optionOverrides,
+                                   int dimension, PassWorkers workers) {
+        var meta = IrisPropertiesAndOptionParser.parse(archive, optionOverrides, dimension);
+        var expressions = new IrisExpressionEvaluator(meta.packConfig().customExpressions());
+        var tasks = workers.submit(discoverOrderedPasses(archive, meta.packConfig()),
+                spec -> prepare(archive, meta, expressions, spec));
+        // Directive precedence and varying locations must not depend on completion order.
+        return new PreparedPack(meta, tasks.stream().map(PassWorkers::result).toList());
+    }
 
     private static PreparedPass prepare(ShaderPackArchive archive,
                                         IrisPropertiesAndOptionParser.ParsedMetadata meta,
@@ -208,6 +221,20 @@ public final class LegacyIrisPackLoader {
                 spi.transpileLegacyGlslToMsl(label + "_fs", ShaderStage.FRAGMENT, fs.preprocessedGlsl(), solidHsr, false)));
     }
 
+    /** Fills the text and translation caches for a dimension without touching Metal. Stops early once it is not wanted. */
+    public static void warmUp(Path pack, Map<String, String> options, int dimension, PreparedPackCache prepared,
+                              GlslSpirvTranspilerSpi spi, java.util.function.BooleanSupplier wanted) throws IOException {
+        try (ShaderPackArchive archive = ShaderPackArchive.open(pack); PassWorkers one = new PassWorkers(1)) {
+            PreparedPack text = prepared.resolve(pack, options, dimension, () -> prepareAll(archive, options, dimension, one));
+            for (PreparedPass pass : text.passes()) {
+                if (!wanted.getAsBoolean()) return;
+                PendingPass job = schedule(one, spi, pass);
+                job.solid.get();
+                if (job.cutout != null) job.cutout.get();
+            }
+        }
+    }
+
     public static LoadedLegacyPack load(
             MetalGpuDevice gpuDevice,
             Path packRootOrZip,
@@ -216,24 +243,34 @@ public final class LegacyIrisPackLoader {
             float internalScale,
             Map<String, String> optionOverrides
     ) {
-        return load(gpuDevice, packRootOrZip, width, height, internalScale, optionOverrides, 0);
+        return load(gpuDevice, packRootOrZip, width, height, internalScale, optionOverrides, 0, new PreparedPackCache());
     }
 
     public static LoadedLegacyPack load(
             MetalGpuDevice gpuDevice, Path packRootOrZip, int width, int height,
             float internalScale, Map<String, String> optionOverrides, int dimension
     ) {
+        return load(gpuDevice, packRootOrZip, width, height, internalScale, optionOverrides, dimension,
+                new PreparedPackCache());
+    }
+
+    public static LoadedLegacyPack load(
+            MetalGpuDevice gpuDevice, Path packRootOrZip, int width, int height,
+            float internalScale, Map<String, String> optionOverrides, int dimension, PreparedPackCache prepared
+    ) {
+        long startNs = System.nanoTime();
         try (ShaderPackArchive archive = ShaderPackArchive.open(packRootOrZip);
              PassWorkers workers = new PassWorkers(Math.min(4, Runtime.getRuntime().availableProcessors()))) {
-            IrisPropertiesAndOptionParser.ParsedMetadata meta =
-                    IrisPropertiesAndOptionParser.parse(archive, optionOverrides, dimension);
+            PreparedPack text = prepared.resolve(packRootOrZip, optionOverrides, dimension,
+                    () -> prepareAll(archive, optionOverrides, dimension, workers));
+            IrisPropertiesAndOptionParser.ParsedMetadata meta = text.meta();
             IrisPropertiesAndOptionParser.IrisPackConfig packConfig = meta.packConfig();
             IrisExpressionEvaluator exprEval = new IrisExpressionEvaluator(packConfig.customExpressions());
 
             int renderW = Math.max(1, Math.round(width * internalScale));
             int renderH = Math.max(1, Math.round(height * internalScale));
 
-            List<ProgramPassSpec> discoveredPasses = discoverOrderedPasses(archive, packConfig);
+            List<PreparedPass> preparedPasses = text.passes();
             List<Long> compiledHandles = new ArrayList<>();
             List<String> passErrors = new ArrayList<>();
             MetalityFFM ffm = gpuDevice.ffm();
@@ -242,7 +279,7 @@ public final class LegacyIrisPackLoader {
             Optional<GlslSpirvTranspilerSpi> spiOpt = gpuDevice.glslTranspilerSpi()
                     .or(() -> ServiceLoader.load(GlslSpirvTranspilerSpi.class).findFirst());
 
-            // Phase A: Preprocess all passes & merge active directives across the pack
+            // Phase A: Merge active directives across the preprocessed passes
             Map<Integer, String> mergedColortexFormats = new LinkedHashMap<>();
             Map<Integer, Boolean> mergedColortexClear = new LinkedHashMap<>();
             Map<Integer, float[]> mergedColortexClearColors = new LinkedHashMap<>();
@@ -252,16 +289,10 @@ public final class LegacyIrisPackLoader {
             float shadowBias = 0.85f;
             float sunPathRot = -40.0f;
 
-            boolean hasDeferredPass = discoveredPasses.stream()
-                    .anyMatch(p -> p.stageKind == MetalityFFM.IRIS_STAGE_DEFERRED);
+            boolean hasDeferredPass = preparedPasses.stream()
+                    .anyMatch(p -> p.spec.stageKind == MetalityFFM.IRIS_STAGE_DEFERRED);
 
-            long startNs = System.nanoTime();
-            var tasks = workers.submit(discoveredPasses, spec -> prepare(archive, meta, exprEval, spec));
-            List<PreparedPass> preparedPasses = new ArrayList<>(tasks.size());
-            // Directive precedence and varying locations must not depend on completion order.
-            for (var task : tasks) {
-                var pp = PassWorkers.result(task);
-                preparedPasses.add(pp);
+            for (var pp : preparedPasses) {
                 for (PreprocessResult r : List.of(pp.vsSolid, pp.fsSolid)) {
                     if (r == null || r.directives() == null) continue;
                     ExtractedDirectives d = r.directives();
