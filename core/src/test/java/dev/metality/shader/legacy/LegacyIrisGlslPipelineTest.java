@@ -388,6 +388,22 @@ public final class LegacyIrisGlslPipelineTest {
 
 
     @Test
+    void cutoutsHonourThePerDrawAlphaReferenceAboveTheProgramFloor() throws Exception {
+        Files.createDirectories(tempDir.resolve("shaders"));
+        try (var archive = ShaderPackArchive.open(tempDir)) {
+            for (var kind : new PassKind[]{PassKind.GBUFFER_TERRAIN, PassKind.SHADOW}) {
+                String source = LegacyGlslPreprocessor.preprocessSource(
+                        archive, "shaders/test.fsh", "void main() { gl_FragData[0] = vec4(1.0); }",
+                        ShaderStage.FRAGMENT, Map.of(), Map.of(), null, null, kind, false, 0.1f,
+                        new VaryingLocationTable()).preprocessedGlsl();
+                assertTrue(source.contains(
+                        "if (_metality_fragData_0.a <= max(0.1, _metality_ChunkOffsetAndAlphaRef.w)) { discard; }"),
+                        kind.name());
+            }
+        }
+    }
+
+    @Test
     void texelInsetOnlyAppliesToTerrainAndShadowPrograms() throws Exception {
         Files.createDirectories(tempDir.resolve("shaders"));
         try (var archive = ShaderPackArchive.open(tempDir)) {

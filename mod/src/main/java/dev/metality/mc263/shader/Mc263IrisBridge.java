@@ -968,7 +968,8 @@ public final class Mc263IrisBridge {
             chunkOffZ += (cz - camIntZ) - camFractZ;
         }
 
-        float alphaTestRef = resolveDrawAlphaRef(pack.config(), pName, isSolidTerrain);
+        float alphaTestRef = resolveDrawAlphaRef(pack.config(), pName, isSolidTerrain,
+                IrisAlphaTest.isSectionCutout(pName, pipeline.packedTerrain()));
         int renderStage = mapPipelineToRenderStage(pName, slot);
 
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV, M16_DRAW_MV);
@@ -1067,7 +1068,9 @@ public final class Mc263IrisBridge {
             if (AUDIT && irisFrameCounter == 960) LOGGER.info("IRIS shadow caster={}", pName);
         }
 
-        float alphaTestRef = isSolidTerrain ? -1.0f : resolveShadowAlphaRef(pack.config());
+        float alphaTestRef = isSolidTerrain ? -1.0f : IrisAlphaTest.cutout(
+                pack.config().alphaTestThresholds(), pack.config().worldPrefix(),
+                IrisAlphaTest.isSectionCutout(pName, pipeline.packedTerrain()), true);
         int cullMode = (isSolidTerrain && pack.config().shadowCullingReversed())
                 ? MetalityFFM.CULL_FRONT
                 : MetalityFFM.CULL_NONE;
@@ -1108,14 +1111,6 @@ public final class Mc263IrisBridge {
         if (pipeline.packedTerrain() && Minecraft.getInstance().options.textureFiltering().get()
                 == net.minecraft.client.TextureFilteringMethod.NONE) return 0L;
         return sampler == null ? 0L : sampler.nativeHandle();
-    }
-
-    private static float resolveShadowAlphaRef(IrisPackConfig cfg) {
-        if (cfg != null) {
-            Float f = cfg.alphaTestThresholds().get("shadow");
-            if (f != null) return f;
-        }
-        return 0.1f;
     }
 
     private static int mapPipelineToRenderStage(String pName, int slot) {
@@ -1289,18 +1284,14 @@ public final class Mc263IrisBridge {
         return (fmt & 0xFF) | ((strideWords & 0xFF) << 8) | (isMultidraw ? 0x10000 : 0);
     }
 
-    private static float resolveDrawAlphaRef(IrisPackConfig cfg, String pName, boolean isSolidTerrain) {
+    private static float resolveDrawAlphaRef(IrisPackConfig cfg, String pName, boolean isSolidTerrain,
+                                             boolean section) {
         if (isSolidTerrain) return -1.0f;
         if (pName.contains("text_background")) return -1.0f;
         if (pName.contains("text")) return 0.05f;
         if (pName.contains("cutout") && !pName.contains("entity") && !pName.contains("armor") && !pName.contains("item")) {
-            if (cfg != null) {
-                Float f = cfg.alphaTestThresholds().get("gbuffers_terrain_cutout");
-                if (f != null) return f;
-                f = cfg.alphaTestThresholds().get("gbuffers_terrain");
-                if (f != null) return f;
-            }
-            return 0.1f;
+            return cfg == null ? 0.1f
+                    : IrisAlphaTest.cutout(cfg.alphaTestThresholds(), cfg.worldPrefix(), section, false);
         }
         if (pName.contains("entity") || pName.contains("armor") || pName.contains("item")) {
             if (pName.contains("translucent")) return 0.01f;
