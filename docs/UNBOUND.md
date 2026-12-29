@@ -25,7 +25,7 @@ Checked on 29 December 2026 against build `f4591cd`. 176 Java tests pass and 3 s
 | R07 | Partial | The pack installs from an empty folder, restarts, upgrades and goes back. Existing profiles stay byte for byte the same. The import inside the Modrinth App itself is untested. |
 | R08 | Partial | Runs offline without a custom server or launcher. |
 | R09 | Open | Two packs, Normal and Performance, are chosen by hand. |
-| R10 | Partial | An earlier build averaged about 60 FPS against 44 for Iris on one matched route with VSync on. Neo hardware is untested. |
+| R10 | Partial | An earlier build averaged about 60 FPS against 44 for Iris on one matched route with VSync on. `f4591cd` alone, at 2560x1440 with 12 chunks, VSync off and Low Power Mode on: town 70 FPS on Normal and 80 on Performance, under water 52 and 61, with no frame over 50 ms. Neo hardware is untested. |
 | R11 | Open | Two test clients, one on each pack, pass on a private server. No session with real accounts yet. |
 | R12 | Open | Not evaluated. |
 | R13 | Open | Deferred until local acceptance. |
@@ -64,7 +64,7 @@ The same two clients then ran for 25 minutes on `f4591cd` with four trips betwee
 9. Coloured lighting, which is off by default, is not supported. Neither is Distant Horizons: it loads, but no far terrain shows.
 10. After all terrain is rebuilt, such as when shaders are switched off, a distant piece of sea floor can be missing until the player walks about ten blocks. Plain Minecraft without this mod does the same, in 5 of 6 rebuilds. It has not been seen with shaders on, in one view and 8 rebuilds.
 11. A sky from a resource pack shows only with shaders off. Iris mixes it into the shader sky.
-12. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater.
+12. The Aggressive preset is only 7 to 8% faster than Performance.
 
 ### Next
 
