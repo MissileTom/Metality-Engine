@@ -5,6 +5,7 @@ import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.GpuQueryPool;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.UniformType;
@@ -90,6 +91,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
     private long boundVb0Off = 0L;
     private MetalPearlBuffer boundVb1;
     private long boundVb1Off = 0L;
+    private RenderPass.RenderArea area;
     private MetalPearlTextureView irisTex0;
     private MetalPearlSampler irisSamp0;
     private MetalPearlTextureView irisTex1;
@@ -431,8 +433,18 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
     @Override
     public void disableScissor() {
         if (!ended && !shadowCaptureOnly && !(irisIntercept && Mc263IrisBridge.isMainPassInterceptActive())) {
-            nativePass.enableScissor(0, 0, passWidth, passHeight);
+            if (area != null) {
+                nativePass.enableScissor(area.x(), area.y(), area.width(), area.height());
+            } else {
+                nativePass.enableScissor(0, 0, passWidth, passHeight);
+            }
         }
+    }
+
+    /** Keeps draws inside the pass's render area whenever no other scissor is set. */
+    void limitTo(RenderPass.RenderArea area) {
+        this.area = area;
+        disableScissor();
     }
 
     @Override
