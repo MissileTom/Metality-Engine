@@ -4,17 +4,22 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import dev.metality.mc263.shader.IrisWaterShade;
 import dev.metality.mc263.shader.LavaExposure;
 import dev.metality.mc263.shader.Mc263IrisBridge;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.FluidRenderer;
+import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Slice;
 
 @Mixin(FluidRenderer.class)
@@ -42,5 +47,16 @@ abstract class FluidRendererMixin {
             u = LavaExposure.sideU(u);
         }
         return original.call(sprite, u);
+    }
+
+    /** Only chunk sections write one brightness byte per corner; see SectionBufferBuilderMixin. */
+    @ModifyVariable(method = "tesselate", at = @At("HEAD"), argsOnly = true)
+    private FluidRenderer.Output metality$shadeWaterSurface(FluidRenderer.Output output, BlockAndTintGetter level,
+            BlockPos pos, FluidRenderer.Output same, BlockState state, FluidState fluid) {
+        if (!(level instanceof RenderSectionRegion) || !fluid.is(FluidTags.WATER)
+                || !Mc263IrisBridge.isLegacyIrisActive()
+                || !Minecraft.getInstance().options.ambientOcclusion().get()) return output;
+        return (layer, x, y, z, quad, colour, brightness, light) -> output.put(layer, x, y, z, quad, colour,
+                IrisWaterShade.surface(level, pos, quad, brightness), light);
     }
 }
