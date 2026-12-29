@@ -53,6 +53,13 @@ public final class BuildModrinthPack {
                 entries.put("overrides/config/yosbr/" + name, Files.readAllBytes(file));
             }
         }
+        // Without this file every player starts with the shader pack's own look instead of ours, and nothing reports it.
+        Properties engine = new Properties();
+        try (Reader in = Files.newBufferedReader(defaults.resolve("config/metality.properties"))) { engine.load(in); }
+        String shaders = "shaderpacks/" + engine.getProperty("activeShaderPack") + ".txt";
+        if (!entries.containsKey("overrides/config/yosbr/" + shaders)) throw new IOException("The default shader settings are missing: " + shaders);
+        String ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "--", "packaging");
+        if (!ignored.isEmpty()) throw new IOException("Git ignores these pack files, so other checkouts would not have them:\n" + ignored);
         Files.createDirectories(output.toAbsolutePath().getParent());
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(output))) {
             put(zip, "modrinth.index.json", index(version, minecraft, gradle.getProperty("loader_version"), pinned).getBytes(StandardCharsets.UTF_8));
