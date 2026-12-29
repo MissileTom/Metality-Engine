@@ -1542,6 +1542,10 @@ void metality_cmd_set_pso(MetalityContext* ctx, MetalityPsoHandle pso_handle) {
     ctx->active_primitive_type = info.prim;
 }
 
+void metality_cmd_set_topology(MetalityContext* ctx, uint8_t topology) {
+    if (ctx) ctx->active_primitive_type = map_primitive_topology(topology);
+}
+
 void metality_cmd_set_depth_bias(MetalityContext* ctx, float depth_bias, float slope_scale) {
     if (!ctx || !ctx->active_render_encoder) {
         return;

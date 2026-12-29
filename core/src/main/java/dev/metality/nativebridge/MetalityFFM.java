@@ -642,6 +642,7 @@ public final class MetalityFFM {
     private final MethodHandle cmdBeginRenderPass;
     private final MethodHandle cmdBeginRenderPassMrt;
     private final MethodHandle cmdSetPso;
+    private final MethodHandle cmdSetTopology;
     private final MethodHandle cmdSetDepthBias;
     private final MethodHandle cmdSetViewport;
     private final MethodHandle cmdSetScissor;
@@ -829,6 +830,8 @@ public final class MetalityFFM {
                 FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.cmdSetPso = downcall(linker, lookup, "metality_cmd_set_pso",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        this.cmdSetTopology = downcall(linker, lookup, "metality_cmd_set_topology",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_BYTE));
         this.cmdSetDepthBias = downcall(linker, lookup, "metality_cmd_set_depth_bias",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
         this.cmdSetViewport = downcall(linker, lookup, "metality_cmd_set_viewport",
@@ -1557,6 +1560,14 @@ public final class MetalityFFM {
             cmdSetPso.invokeExact(ctx, psoHandle);
         } catch (Throwable t) {
             throw new RuntimeException("Failed in metality_cmd_set_pso", t);
+        }
+    }
+
+    public void cmdSetTopology(MemorySegment ctx, int topology) {
+        try {
+            cmdSetTopology.invokeExact(ctx, (byte) topology);
+        } catch (Throwable t) {
+            throw new RuntimeException("Failed in metality_cmd_set_topology", t);
         }
     }
 

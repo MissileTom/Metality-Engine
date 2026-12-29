@@ -311,6 +311,10 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
         return quads;
     }
 
+    public int topology() {
+        return topology;
+    }
+
     public boolean isTriangleFan() {
         return triangleFan;
     }

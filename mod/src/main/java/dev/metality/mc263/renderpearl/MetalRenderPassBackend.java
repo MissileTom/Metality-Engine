@@ -531,6 +531,10 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
             lastDepthBiasSlope = Mc263IrisBridge.standardDepthBias(boundPipeline.depthBiasSlope());
             hasDepthBias = true;
             nativePass.setDepthBias(lastDepthBiasConst, lastDepthBiasSlope);
+            // Leads are one strip. Drawn as single triangles, every second piece is missing.
+            if (boundPipeline.topology() == MetalityFFM.TOPOLOGY_TRIANGLE_STRIP) {
+                nativePass.setTopology(MetalityFFM.TOPOLOGY_TRIANGLE_STRIP);
+            }
         }
         return begun;
     }

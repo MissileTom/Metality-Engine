@@ -533,6 +533,8 @@ METALITY_API bool metality_cmd_begin_render_pass_mrt(
 );
 
 METALITY_API void metality_cmd_set_pso(MetalityContext* ctx, MetalityPsoHandle pso);
+// Shape of the draws that follow, for pack programs, which begin as single triangles.
+METALITY_API void metality_cmd_set_topology(MetalityContext* ctx, uint8_t topology);
 METALITY_API void metality_cmd_set_depth_bias(MetalityContext* ctx, float depth_bias, float slope_scale);
 METALITY_API void metality_cmd_set_viewport(MetalityContext* ctx, float x, float y, float w, float h, float znear, float zfar);
 METALITY_API void metality_cmd_set_scissor(MetalityContext* ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
