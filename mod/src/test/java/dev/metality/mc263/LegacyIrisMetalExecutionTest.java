@@ -17,6 +17,7 @@ import dev.metality.backend.MetalGpuTexture;
 import dev.metality.impl.DefaultMetalityEngine;
 import dev.metality.mc263.renderpearl.MetalDeviceBackend;
 import dev.metality.mc263.renderpearl.MetalRenderPearlBackend;
+import dev.metality.mc263.dh.FarTerrainOrder;
 import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.nativebridge.MetalityFFM;
 import dev.metality.shader.legacy.IrisExpressionEvaluator;
@@ -1023,15 +1024,22 @@ public final class LegacyIrisMetalExecutionTest {
      */
     @Test
     void distantHorizonsTerrainDrawsThroughDhTerrainAndItsOwnDepth() throws Exception {
-        float[] drawn = renderDistantHorizonsQuad(false);
+        float[] drawn = renderDistantHorizonsQuad("dh", false, null);
         assertEquals(200f / 255f, drawn[0], 0.01f, "vertex colour, and dhDepthTex1 equals dhDepthTex after the snapshot");
         assertEquals(13f / 16f, drawn[1], 0.01f, "dhMaterialId is DH_BLOCK_GRASS");
         assertEquals(12.5f / 16f, drawn[2], 0.01f, "block light 12 reaches the lightmap coordinate as on Iris");
         assertEquals(0.5f, drawn[3], 0.01f, "the LOD is 500 blocks away by dhDepthTex and dhProjectionInverse");
 
         // A failed DH pass clears DH depth; the composites then see no far terrain at all.
-        float[] cleared = renderDistantHorizonsQuad(true);
+        float[] cleared = renderDistantHorizonsQuad("dh-cleared", true, null);
         assertTrue(cleared[3] > 1.9f, "cleared DH depth reads as the DH far plane, got " + cleared[3]);
+    }
+
+    /** With improved fog on, Minecraft paints the sky after solid terrain and knows nothing of DH depth. */
+    @Test
+    void lateSkyDoesNotCoverDistantHorizonsTerrain() throws Exception {
+        float[] drawn = renderDistantHorizonsQuad("dh-sky", false, new FarTerrainOrder());
+        assertEquals(200f / 255f, drawn[0], 0.01f, "far terrain keeps its own colour, not the sky's");
     }
 
     @Test
@@ -1065,11 +1073,13 @@ public final class LegacyIrisMetalExecutionTest {
     }
 
     /** Returns final's centre pixel: (colour red gated on dhDepthTex1, material / 16, light x, view distance / 1000). */
-    private float[] renderDistantHorizonsQuad(boolean clearAfterDraw) throws Exception {
-        String name = clearAfterDraw ? "dh-cleared" : "dh";
+    private float[] renderDistantHorizonsQuad(String name, boolean clearAfterDraw, FarTerrainOrder lateSky) throws Exception {
         var shaders = Files.createDirectories(tempDir.resolve(name + "/shaders"));
         Files.writeString(shaders.resolve("gbuffers_basic.vsh"), "void main() { gl_Position = ftransform(); }");
         Files.writeString(shaders.resolve("gbuffers_basic.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
+        Files.writeString(shaders.resolve("gbuffers_skybasic.vsh"), "void main() { gl_Position = ftransform(); }");
+        Files.writeString(shaders.resolve("gbuffers_skybasic.fsh"),
+                "void main() { gl_FragData[0] = vec4(0.0, 0.0, 1.0, 1.0); }");
         Files.writeString(shaders.resolve("dh_terrain.vsh"), """
                 uniform mat4 dhProjection;
                 uniform mat4 gbufferModelView;
@@ -1150,11 +1160,29 @@ public final class LegacyIrisMetalExecutionTest {
                 IrisUniformLayout.writeIvec4(draw, 480, 8, 0, 0, Mc263IrisBridge.DH_VERTEX_FORMAT);
                 gpu.beginFrame();
                 pack.frameBegin(MemorySegment.NULL, w, h, frame);
-                assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_DH_TERRAIN, MetalityFFM.DEPTH_GREATER, true,
-                        MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw,
-                        quad.handle(), 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
-                pack.drawIndexed(indices.handle(), 0L, 6, false);
-                pack.dhSnapshotOpaque();
+                Runnable farTerrain = () -> {
+                    assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_DH_TERRAIN, MetalityFFM.DEPTH_GREATER, true,
+                            MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw,
+                            quad.handle(), 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
+                    pack.drawIndexed(indices.handle(), 0L, 6, false);
+                    pack.dhSnapshotOpaque();
+                };
+                if (lateSky == null) {
+                    farTerrain.run();
+                } else {
+                    // As Mc263IrisBridge draws minecraft:pipeline/blit_sky.
+                    var skyDraw = arena.allocate(512L, 16L);
+                    MemorySegment.copy(draw, 0L, skyDraw, 0L, 512L);
+                    IrisUniformLayout.writeIvec4(skyDraw, 480, 1, 0, 0, 14);
+                    Runnable sky = () -> {
+                        assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_SKYBASIC, MetalityFFM.DEPTH_EQUAL, false,
+                                MetalityFFM.CULL_NONE, true, MetalityFFM.BLEND_OPAQUE, skyDraw,
+                                0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
+                        ffm.cmdDraw(gpu.nativeContext(), 0, 3);
+                    };
+                    lateSky.draw(true, sky, farTerrain);
+                    if (!lateSky.skipLateSky()) sky.run();
+                }
                 if (clearAfterDraw) pack.dhClearDepth();
                 pack.executeDeferred();
                 pack.executeCompositeAndFinal(color.handle(), depth.handle());

@@ -846,6 +846,10 @@ public final class Mc263IrisBridge {
         }
     }
 
+    public static boolean drawsDistantHorizons() {
+        return mainPassInterceptActive && DhBridge.draws(activeFramePack);
+    }
+
     /** Iris draws Distant Horizons' opaque terrain before vanilla's; here that is after the shadow pass. */
     public static void renderDistantHorizonsOpaque() {
         if (mainPassInterceptActive && activeFramePack != null) {

@@ -102,8 +102,13 @@ public final class DhBridge {
         if (pack != null && pack.hasDhWater()) renderPass(pack, true);
     }
 
+    /** Far terrain is drawn through this pack. */
+    public static boolean draws(LegacyIrisRuntimePack pack) {
+        return present() && pack != null && pack.hasDhTerrain() && DistantHorizonsSupport.active();
+    }
+
     private static void renderPass(LegacyIrisRuntimePack pack, boolean translucent) {
-        if (!present() || pack == null || !pack.hasDhTerrain() || !DistantHorizonsSupport.active()) return;
+        if (!draws(pack)) return;
         try {
             MetalityDhRenderer.renderLodPass(translucent);
             if (!translucent) pack.dhSnapshotOpaque();

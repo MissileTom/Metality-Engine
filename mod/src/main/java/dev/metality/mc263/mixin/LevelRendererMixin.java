@@ -6,9 +6,11 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.metality.mc263.bench.MetalityFrameProfiler;
+import dev.metality.mc263.dh.FarTerrainOrder;
 import dev.metality.mc263.shader.Mc263EntityShadowRecorder;
 import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.mc263.shader.Mc263ShaderRuntime;
@@ -86,6 +88,19 @@ public abstract class LevelRendererMixin {
 
     @Shadow
     private GpuSampler chunkLayerSampler;
+
+    @Unique
+    private final FarTerrainOrder metality$farTerrainOrder = new FarTerrainOrder();
+
+    @Shadow
+    private boolean shouldRenderSky() {
+        throw new AssertionError();
+    }
+
+    @Shadow
+    private void blitSky(RenderPass renderPass, GpuSampler sampler) {
+        throw new AssertionError();
+    }
 
     @Inject(method = "resetLevelRenderData", at = @At("HEAD"))
     private void metality$onResetLevelRenderData(CallbackInfo ci) {
@@ -168,10 +183,19 @@ public abstract class LevelRendererMixin {
                 Mc263IrisBridge.endRealShadowPass();
             }
         }
-        Mc263IrisBridge.renderDistantHorizonsOpaque();
+        boolean skyComesLate = renderPass != null && Mc263IrisBridge.drawsDistantHorizons()
+                && this.optionsRenderState.improvedFog && shouldRenderSky();
+        metality$farTerrainOrder.draw(skyComesLate,
+                () -> blitSky(renderPass, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)),
+                Mc263IrisBridge::renderDistantHorizonsOpaque);
         if (Mc263ShaderRuntime.isApertureWorldShaderActive() && !Mc263IrisBridge.isMainPassInterceptActive()) {
             Mc263EntityShadowRecorder.setRecording(true);
         }
+    }
+
+    @Inject(method = "blitSky", at = @At("HEAD"), cancellable = true)
+    private void metality$skipPaintedSky(RenderPass renderPass, GpuSampler sampler, CallbackInfo ci) {
+        if (metality$farTerrainOrder.skipLateSky()) ci.cancel();
     }
 
     @Inject(method = "executeSolid", at = @At("RETURN"))
