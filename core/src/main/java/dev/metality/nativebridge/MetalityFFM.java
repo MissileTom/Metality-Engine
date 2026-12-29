@@ -59,6 +59,7 @@ public final class MetalityFFM {
     public static final int IRIS_SAMP_SPECULAR    = 8;
     public static final int IRIS_SAMP_CUSTOM      = 9;
     public static final int IRIS_SAMP_DHDEPTH     = 10;
+    public static final int IRIS_SAMP_DHATLAS     = 11;
 
     public static final int TEX_USAGE_SAMPLED       = 1 << 0;
     public static final int TEX_USAGE_RENDER_TARGET = 1 << 1;

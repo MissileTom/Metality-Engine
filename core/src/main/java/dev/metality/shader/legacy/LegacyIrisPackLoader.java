@@ -125,7 +125,9 @@ public final class LegacyIrisPackLoader {
             PreprocessResult vsSolid,
             PreprocessResult fsSolid,
             PreprocessResult vsCutout,
-            PreprocessResult fsCutout
+            PreprocessResult fsCutout,
+            /** The solid program discards, so translation must leave that in. */
+            boolean solidDiscards
     ) {}
 
     /** Everything a load derives from pack text, options and dimension alone. Never changed after it is built. */
@@ -158,20 +160,27 @@ public final class LegacyIrisPackLoader {
         String vsInput = spec.vertexPath != null ? spec.vertexPath
                 : syntheticVshPath(spec.passKind != PassKind.FULLSCREEN);
 
+        // Packs dissolve near terrain into Distant Horizons' with discard. Iris keeps it in solid terrain; stripping it
+        // leaves a hard edge where the loaded chunks end. Solid terrain still gets no alpha test.
+        boolean keepsFade = DistantHorizonsSupport.active() && (spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_TERRAIN
+                || spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID);
+        boolean stripDiscard = isShadow || (isTerrainOrWater && !keepsFade
+                && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT);
+        float solidAlphaRef = isShadow || keepsFade ? -1.0f : alphaRef;
         PreprocessResult vsSolid = preprocessStage(
                 archive, spec.vertexPath,
                 spec.passKind != PassKind.FULLSCREEN ? DEFAULT_GBUFFER_VSH : DEFAULT_FULLSCREEN_VSH,
                 ShaderStage.VERTEX, meta, exprEval, progDefine, spec.passKind,
-                (isShadow || (isTerrainOrWater && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT)),
-                isShadow ? -1.0f : alphaRef, varyings,
+                stripDiscard,
+                solidAlphaRef, varyings,
                 spec.passKind != PassKind.FULLSCREEN ? vsInput : "<builtin_fullscreen_vsh>"
         );
         PreprocessResult fsSolid = LegacyGlslPreprocessor.preprocess(
                 archive, spec.fragmentPath, ShaderStage.FRAGMENT,
                 meta.effectiveDefines(), meta.optionKinds(), exprEval,
                 progDefine, spec.passKind,
-                (isShadow || (isTerrainOrWater && spec.gbufferSlot != LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT)),
-                isShadow ? -1.0f : alphaRef, varyings
+                stripDiscard,
+                solidAlphaRef, varyings
         );
 
         PreprocessResult vsCutout = null;
@@ -192,7 +201,8 @@ public final class LegacyIrisPackLoader {
             );
         }
 
-        return new PreparedPass(spec, varyings, vsSolid, fsSolid, vsCutout, fsCutout);
+        return new PreparedPass(spec, varyings, vsSolid, fsSolid, vsCutout, fsCutout,
+                keepsFade && fsSolid.usesDiscard());
     }
 
     private record Translated(TranspiledMsl vertex, TranspiledMsl fragment) {}
@@ -207,7 +217,7 @@ public final class LegacyIrisPackLoader {
         boolean hsr = shadow || spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID
                 || (gbuffer && pp.fsCutout != null) || (!gbuffer && !pp.fsSolid.usesDiscard());
         String label = hsr && (gbuffer || shadow) ? spec.name + "_solid" : spec.name;
-        var solid = translate(workers, spi, label, pp.vsSolid, pp.fsSolid, hsr);
+        var solid = translate(workers, spi, label, pp.vsSolid, pp.fsSolid, hsr && !pp.solidDiscards);
         var cutout = pp.fsCutout == null ? null
                 : translate(workers, spi, spec.name + "_cutout", pp.vsCutout, pp.fsCutout, false);
         return new PendingPass(pp, label, hsr, solid, cutout);
@@ -653,6 +663,9 @@ public final class LegacyIrisPackLoader {
         }
         if (n.startsWith("dhDepthTex")) {
             return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_DHDEPTH, parseTrailingInt(n, "dhDepthTex", 0), flags, null);
+        }
+        if ("dhBlockAtlas".equals(n)) {
+            return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_DHATLAS, 0, flags, null);
         }
         if (n.startsWith("shadowtex")) {
             return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_SHADOWTEX, parseTrailingInt(n, "shadowtex", 0), flags, null);

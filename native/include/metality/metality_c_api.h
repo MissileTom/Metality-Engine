@@ -1136,7 +1136,9 @@ typedef enum MetalityIrisSamplerKind {
     METALITY_IRIS_SAMP_OVERLAY = 7,
     METALITY_IRIS_SAMP_SPECULAR = 8,
     METALITY_IRIS_SAMP_CUSTOM = 9,
-    METALITY_IRIS_SAMP_DHDEPTH = 10
+    METALITY_IRIS_SAMP_DHDEPTH = 10,
+    /* Distant Horizons block textures: the gtexture of a dh_terrain or dh_water draw. */
+    METALITY_IRIS_SAMP_DHATLAS = 11
 } MetalityIrisSamplerKind;
 
 typedef struct MetalityIrisFrameUniforms {

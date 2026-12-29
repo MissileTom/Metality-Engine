@@ -119,6 +119,42 @@ public final class LegacyGlslPreprocessor {
     );
     private static final Pattern GLINT_CALL_PATTERN = Pattern.compile("\\bmc_(hasGlint|sampleGlint)\\b");
     private static final String GLINT_DRAW = "((_metality_DrawMeta.w & " + IrisUniformLayout.DRAW_GLINT + ") != 0)";
+    private static final Pattern DH_TEXTURE_CALL_PATTERN = Pattern.compile("\\bdh_(hasTexture|sampleTexture|blockFaceUv)\\b");
+    /**
+     * Iris DHTerrainTransformer's texture helpers for dh_* fragment programs. The face coordinate is wrapped after its
+     * derivative is taken, as DH's own shader does; Iris wraps it first, which picks a small mip along block edges.
+     */
+    private static final String DH_TEXTURE_FUNCTIONS = """
+            in vec3 _m_dhBlockPos;
+            flat in uvec2 _m_dhTexId;
+            in vec2 _m_dhModelUv;
+            flat in uint _m_dhUsesModelUv;
+            uniform sampler2D dhBlockAtlas;
+            bool dh_hasTexture() { return _m_dhTexId.x != 0u; }
+            vec2 dh_blockFaceUv() {
+                vec3 pos = _m_dhBlockPos;
+                switch (_m_dhTexId.y) {
+                    case 0u: return vec2(pos.x, 1.0 - pos.z);
+                    case 1u: return vec2(pos.x, pos.z);
+                    case 2u: return vec2(1.0 - pos.x, 1.0 - pos.y);
+                    case 3u: return vec2(pos.x, 1.0 - pos.y);
+                    case 4u: return vec2(pos.z, 1.0 - pos.y);
+                    default: return vec2(1.0 - pos.z, 1.0 - pos.y);
+                }
+            }
+            vec4 dh_sampleTexture() {
+                vec2 atlasSize = vec2(textureSize(dhBlockAtlas, 0));
+                vec2 origin = vec2(float(_m_dhTexId.x % 256u), float(_m_dhTexId.x / 256u)) * 16.0;
+                vec2 face = (_m_dhUsesModelUv != 0u) ? min(_m_dhModelUv, vec2(0.999)) : dh_blockFaceUv();
+                vec2 scale = 16.0 / atlasSize;
+                vec4 tile = textureGrad(dhBlockAtlas, origin / atlasSize + fract(face) * scale, dFdx(face) * scale, dFdy(face) * scale);
+                if (_m_dhUsesModelUv != 0u && dh_hasTexture()
+                        && texelFetch(dhBlockAtlas, ivec2(origin + face * 16.0), 0).a == 0.0) {
+                    discard;
+                }
+                return tile;
+            }
+            """;
     private static final Pattern LEGACY_CUSTOM_ATTRS_PATTERN = Pattern.compile(
             "\\b(mc_Entity|mc_midTexCoord|at_tangent|at_midBlock)\\b"
     );
@@ -228,9 +264,15 @@ public final class LegacyGlslPreprocessor {
 
         if (stage == ShaderStage.VERTEX && passKind == PassKind.GBUFFER_GENERAL) {
             expanded = "out vec2 _m_glintCoord;\nflat out vec4 _m_entityColor;\n" + expanded;
+        } else if (stage == ShaderStage.VERTEX && passKind == PassKind.GBUFFER_DH) {
+            expanded = "out vec3 _m_dhBlockPos;\nflat out uvec2 _m_dhTexId;\nout vec2 _m_dhModelUv;\n"
+                    + "flat out uint _m_dhUsesModelUv;\n" + expanded;
         } else if (stage == ShaderStage.FRAGMENT) {
             if (GLINT_CALL_PATTERN.matcher(expanded).find()) {
                 expanded = glintFunctions(passKind) + expanded;
+            }
+            if (passKind == PassKind.GBUFFER_DH && DH_TEXTURE_CALL_PATTERN.matcher(expanded).find()) {
+                expanded = DH_TEXTURE_FUNCTIONS + expanded;
             }
             if (passKind == PassKind.GBUFFER_GENERAL && expanded.contains("entityColor")) {
                 expanded = "flat in vec4 _m_entityColor;\n" + expanded;
@@ -845,6 +887,10 @@ public final class LegacyGlslPreprocessor {
                 "    vec3 _m_pos = vec3(_m_vpos) + vec3(_m_offs.xyz) / 256.0;",
                 "    if ((_m_offs.w & 1u) != 0u) _m_pos -= vec3(greaterThan(_m_vpos, uvec3(32767u))) * 65536.0;",
                 "    vec3 _m_nrm = ((_m_offs.w & 1u) != 0u && _m_micro == 0u) ? _m_dhOctNormal(_m_uvn.zw) : _m_dhNormal(_m_extra.y);",
+                "    _m_dhBlockPos = _m_pos;",
+                "    _m_dhTexId = uvec2(_m_extra.z | (_m_extra.w << 8u), _m_extra.y);",
+                "    _m_dhModelUv = vec2(_m_uvn.xy) / 255.0;",
+                "    _m_dhUsesModelUv = _m_offs.w & 1u;",
                 "    _m_pos += _m_microOff + _metality_ChunkOffsetAndAlphaRef.xyz;",
                 "    dhMaterialId = int(_m_extra.x);",
                 "    vec2 _m_uv2 = vec2(float(_m_lights >> 4u), float(_m_lights & 15u)) * 16.0;",
@@ -1253,7 +1299,7 @@ public final class LegacyGlslPreprocessor {
         return switch (canon) {
             case "gtexture", "lightmap", "shadowtex0", "shadowtex1" -> 0;
             case "noisetex", "depthtex0", "depthtex1", "depthtex2",
-                    "shadowcolor0", "shadowcolor1", "normals", "specular", "glintTexture" -> 1;
+                    "shadowcolor0", "shadowcolor1", "normals", "specular", "glintTexture", "dhBlockAtlas" -> 1;
             default -> 2;
         };
     }

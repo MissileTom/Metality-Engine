@@ -56,10 +56,14 @@ import org.slf4j.LoggerFactory;
 final class MetalityDhRenderer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Metality/DistantHorizons");
+    private static final FarTerrainAtlas ATLAS = new FarTerrainAtlas();
     private static final Definition DEFINITION = new Definition();
     private static final float[] M16 = new float[16];
 
+    private static final float IRIS_TERRAIN_START = 0.2f;
+
     private static boolean dhReady;
+    private static boolean overlapSet;
     private static boolean requested;
     private static boolean applied;
     private static boolean previousInjections;
@@ -113,6 +117,7 @@ final class MetalityDhRenderer {
                 proxy.setUseDhRenderInjections(previousInjections);
             }
         }
+        overlapNearTerrain(applied && draw);
         if (draw == requested) return;
         requested = draw;
         if (draw) {
@@ -124,6 +129,20 @@ final class MetalityDhRenderer {
         } else {
             pending = proxy.clearRenderDefinitionOverrideAsync();
         }
+    }
+
+    /**
+     * DH starts its terrain at up to 90% of the loaded distance, measured straight ahead, so a wide view shows holes at
+     * its sides. With an Iris pack loaded its automatic setting starts at 20% instead, but it only knows Iris, so
+     * the same value is set here. A value the player chose stays.
+     */
+    private static void overlapNearTerrain(boolean draw) {
+        var start = DhApi.Delayed.configs.graphics().overdrawPreventionRadius();
+        boolean want = draw && start.getTrueValue() < 0f;
+        if (want == overlapSet) return;
+        overlapSet = want;
+        boolean accepted = want ? start.setValue(IRIS_TERRAIN_START, "Metality") : start.clearValue();
+        if (!accepted) LOGGER.warn("Distant Horizons refused the near terrain overlap; holes may show at the sides");
     }
 
     /** Asks DH to draw its visible LODs now; DH calls back into {@link Definition#terrain}. */
@@ -149,6 +168,7 @@ final class MetalityDhRenderer {
         boolean opaque = pass == EDhApiTerrainRenderPass.OPAQUE || pass == EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO;
         int slot = opaque ? LegacyIrisRuntimePack.SLOT_DH_TERRAIN : LegacyIrisRuntimePack.SLOT_DH_WATER;
         Vec3 camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
+        long atlas = ATLAS.handle();
         int draws = 0;
         for (int i = 0; i < containers.size(); ++i) {
             IDhApiTerrainBufferContainer c = containers.get(i);
@@ -171,7 +191,7 @@ final class MetalityDhRenderer {
                     u16 = sequential.type() == IndexType.SHORT;
                 }
                 if (Mc263IrisBridge.drawDistantHorizons(slot, handle(vb.vertices), handle(indices), u16,
-                        vb.indexCount(), ox, oy, oz)) {
+                        vb.indexCount(), ox, oy, oz, atlas)) {
                     ++draws;
                 }
             }
@@ -275,10 +295,9 @@ final class MetalityDhRenderer {
             @Override public void endRenderBatch(DhApiRenderParam param) {}
         };
 
-        // Without DISTANT_HORIZONS_TEXTURES the pack never samples the atlas.
         private final IDhApiBlockTextureAtlas atlas = new IDhApiBlockTextureAtlas() {
-            @Override public void writeToTexture(ByteBuffer data, int x, int y, int w, int h) {}
-            @Override public void tryCreateOrResize(int w, int h) {}
+            @Override public void writeToTexture(ByteBuffer data, int x, int y, int w, int h) { ATLAS.write(data, x, y, w, h); }
+            @Override public void tryCreateOrResize(int w, int h) { ATLAS.resize(w, h); }
             @Override public void beforeWriteToTexture() {}
             @Override public void afterWriteToTexture() {}
         };

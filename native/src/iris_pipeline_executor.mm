@@ -697,8 +697,15 @@ void bind_iris_pass_samplers(
                 break;
             }
             case METALITY_IRIS_SAMP_GTEXTURE: {
-                tex = gtexture ? gtexture : p->fallback_white;
+                // A DH draw passes DH's atlas here. LODs have no texture coordinates, so gtexture stays white.
+                const bool dh_draw = pass.gbuffer_slot >= kDhTerrainSlot;
+                tex = gtexture && !dh_draw ? gtexture : p->fallback_white;
                 samp = gtex_samp ? gtex_samp : p->samp_atlas;
+                break;
+            }
+            case METALITY_IRIS_SAMP_DHATLAS: {
+                tex = gtexture ? gtexture : p->fallback_white;
+                samp = p->samp_atlas;
                 break;
             }
             case METALITY_IRIS_SAMP_LIGHTMAP: {

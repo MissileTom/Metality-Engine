@@ -23,12 +23,13 @@ public final class DistantHorizonsSupport {
     }
 
     /**
-     * Iris 1.12.5 StandardMacros: DISTANT_HORIZONS, and DH's block material numbers (EDhApiBlockMaterial order).
-     * DISTANT_HORIZONS_TEXTURES is left out: it needs DH's block texture atlas, which Metality does not provide yet.
+     * Iris 1.12.5 StandardMacros: DISTANT_HORIZONS, DISTANT_HORIZONS_TEXTURES (dh_* programs can read DH's block
+     * textures), and DH's block material numbers (EDhApiBlockMaterial order).
      */
     static Map<String, String> macros() {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("DISTANT_HORIZONS", "1");
+        m.put("DISTANT_HORIZONS_TEXTURES", "1");
         String[] materials = {"UNKNOWN", "LEAVES", "STONE", "WOOD", "METAL", "DIRT", "LAVA", "DEEPSLATE",
                 "SNOW", "SAND", "TERRACOTTA", "NETHER_STONE", "WATER", "GRASS", "AIR", "ILLUMINATED"};
         for (int i = 0; i < materials.length; ++i) {

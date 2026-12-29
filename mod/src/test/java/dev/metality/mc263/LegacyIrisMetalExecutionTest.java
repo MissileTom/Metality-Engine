@@ -1035,6 +1035,18 @@ public final class LegacyIrisMetalExecutionTest {
         assertTrue(cleared[3] > 1.9f, "cleared DH depth reads as the DH far plane, got " + cleared[3]);
     }
 
+    /**
+     * Unbound multiplies the LOD colour by the quad's tile, where 128 means unchanged. The quad uses tile 2 of a
+     * two-row atlas, so a wrong cell, row or face axis reads another colour.
+     */
+    @Test
+    void distantHorizonsTerrainUsesItsBlockTexture() throws Exception {
+        float[] plain = renderDistantHorizonsQuad("dh-untextured", false, null, 0);
+        assertEquals(200f / 255f, plain[0], 0.01f, "tile 0 means no texture");
+        float[] textured = renderDistantHorizonsQuad("dh-textured", false, null, 258);
+        assertEquals(200f / 255f * (64f / 255f * 2f), textured[0], 0.01f, "vertex colour times twice the tile's red");
+    }
+
     /** With improved fog on, Minecraft paints the sky after solid terrain and knows nothing of DH depth. */
     @Test
     void lateSkyDoesNotCoverDistantHorizonsTerrain() throws Exception {
@@ -1074,6 +1086,11 @@ public final class LegacyIrisMetalExecutionTest {
 
     /** Returns final's centre pixel: (colour red gated on dhDepthTex1, material / 16, light x, view distance / 1000). */
     private float[] renderDistantHorizonsQuad(String name, boolean clearAfterDraw, FarTerrainOrder lateSky) throws Exception {
+        return renderDistantHorizonsQuad(name, clearAfterDraw, lateSky, 0);
+    }
+
+    private float[] renderDistantHorizonsQuad(String name, boolean clearAfterDraw, FarTerrainOrder lateSky,
+                                              int tile) throws Exception {
         var shaders = Files.createDirectories(tempDir.resolve(name + "/shaders"));
         Files.writeString(shaders.resolve("gbuffers_basic.vsh"), "void main() { gl_Position = ftransform(); }");
         Files.writeString(shaders.resolve("gbuffers_basic.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
@@ -1099,7 +1116,14 @@ public final class LegacyIrisMetalExecutionTest {
                 in vec4 col;
                 void main() {
                     /* DRAWBUFFERS:01 */
-                    gl_FragData[0] = vec4(col.rgb, 1.0);
+                    vec3 rgb = col.rgb;
+                    #ifdef DISTANT_HORIZONS_TEXTURES
+                        if (dh_hasTexture()) {
+                            vec4 texel = dh_sampleTexture();
+                            rgb = mix(rgb, clamp(rgb * (texel.rgb * 2.0), 0.0, 1.0), texel.a);
+                        }
+                    #endif
+                    gl_FragData[0] = vec4(rgb, 1.0);
                     gl_FragData[1] = vec4(float(mat) / 16.0, lm, 1.0);
                 }
                 """);
@@ -1136,13 +1160,19 @@ public final class LegacyIrisMetalExecutionTest {
             int usage = MetalityFFM.TEX_USAGE_RENDER_TARGET | MetalityFFM.TEX_USAGE_SAMPLED;
             try (var color = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_RGBA16_FLOAT, usage);
                  var depth = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_DEPTH32_FLOAT, usage);
-                 var quad = createDistantHorizonsQuad(gpu);
+                 var quad = createDistantHorizonsQuad(gpu, tile);
+                 var atlas = gpu.createTexture(4096, 32, 5, MetalityFFM.FORMAT_RGBA8_UNORM, MetalityFFM.TEX_USAGE_SAMPLED);
                  var indices = createQuadIndexBuffer(gpu);
                  var readback = gpu.createBuffer((long) w * h * 8L, false);
                  var arena = Arena.ofConfined()) {
                 var frame = arena.allocate(2192L, 16L);
                 var draw = arena.allocate(512L, 16L);
                 populateTestUniforms(frame, draw, w, h);
+                for (int mip = 0; mip < 5; mip++) {
+                    var white = ByteBuffer.allocateDirect((4096 >> mip) * (32 >> mip) * 4);
+                    while (white.hasRemaining()) white.put((byte) 255);
+                    gpu.commandEncoder().writeToTexture(atlas, mip, 0, 0, 4096 >> mip, 32 >> mip, white.flip(), (4096 >> mip) * 4);
+                }
                 // Camera looking down -Z; DH planes as Iris computes them for a 1,000 block LOD distance.
                 float[] m16 = new float[16];
                 Matrix4f identity = new Matrix4f();
@@ -1161,9 +1191,13 @@ public final class LegacyIrisMetalExecutionTest {
                 gpu.beginFrame();
                 pack.frameBegin(MemorySegment.NULL, w, h, frame);
                 Runnable farTerrain = () -> {
+                    // DH uploads a new tile here, after the frame and maybe the world pass have begun.
+                    var pixels = ByteBuffer.allocateDirect(16 * 16 * 4);
+                    while (pixels.hasRemaining()) pixels.put((byte) 64).put((byte) 128).put((byte) 128).put((byte) 255);
+                    dev.metality.mc263.dh.FarTerrainAtlas.upload(atlas, pixels.flip(), 2 * 16, 16);
                     assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_DH_TERRAIN, MetalityFFM.DEPTH_GREATER, true,
                             MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw,
-                            quad.handle(), 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
+                            quad.handle(), 0L, 0L, 0L, atlas.handle(), 0L, 0L, 0L, 0L));
                     pack.drawIndexed(indices.handle(), 0L, 6, false);
                     pack.dhSnapshotOpaque();
                 };
@@ -1203,16 +1237,16 @@ public final class LegacyIrisMetalExecutionTest {
 
     /**
      * Four DH 3.5 vertices in POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET: 16-bit x, y, z and meta
-     * (light 0xC3 = block 12, sky 3), RGBA8 colour, then material 13 (grass) with normal index 1, zero offsets.
+     * (light 0xC3 = block 12, sky 3), RGBA8 colour, then material 13 (grass), normal index 1 and the texture tile, zero offsets.
      */
-    private static MetalGpuBuffer createDistantHorizonsQuad(MetalGpuDevice gpu) {
+    private static MetalGpuBuffer createDistantHorizonsQuad(MetalGpuDevice gpu, int tile) {
         MetalGpuBuffer buf = gpu.createBuffer(4L * 24L, true);
         ByteBuffer bb = ByteBuffer.allocateDirect(4 * 24).order(ByteOrder.LITTLE_ENDIAN);
         int[][] pos = {{400, 400}, {400, 1600}, {1600, 1600}, {1600, 400}};
         for (int[] p : pos) {
             bb.putShort((short) p[0]).putShort((short) p[1]).putShort((short) 0).putShort((short) 0x00C3);
             bb.put((byte) 200).put((byte) 100).put((byte) 50).put((byte) 255);
-            bb.put((byte) 13).put((byte) 1).put((byte) 0).put((byte) 0);
+            bb.put((byte) 13).put((byte) 1).put((byte) tile).put((byte) (tile >> 8));
             bb.putInt(0);
             bb.putInt(0);
         }

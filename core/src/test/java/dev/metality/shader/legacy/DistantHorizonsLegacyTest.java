@@ -46,8 +46,8 @@ public final class DistantHorizonsLegacyTest {
         assertEquals("12", on.get("DH_BLOCK_WATER"));
         assertEquals("13", on.get("DH_BLOCK_GRASS"));
         assertEquals("15", on.get("DH_BLOCK_ILLUMINATED"));
-        // Needs DH's block texture atlas, which Metality does not supply.
-        assertFalse(on.containsKey("DISTANT_HORIZONS_TEXTURES"));
+        assertFalse(off.containsKey("DISTANT_HORIZONS_TEXTURES"));
+        assertTrue(on.containsKey("DISTANT_HORIZONS_TEXTURES"), "Iris defines both together");
     }
 
     @Test
@@ -160,6 +160,59 @@ public final class DistantHorizonsLegacyTest {
             assertTrue(glsl.contains("_metality_ChunkOffsetAndAlphaRef.xyz"), "modelOffset comes from the draw");
             assertFalse(glsl.contains("_m_fmt == 13u"), "no vanilla section decode in DH programs");
         }
+    }
+
+    /** Iris gives dh_* fragment programs DH's block texture atlas through dh_hasTexture and dh_sampleTexture. */
+    @Test
+    void dhProgramsReadTheBlockTextureOfTheirQuad() throws Exception {
+        Files.createDirectories(tempDir.resolve("shaders"));
+        try (var archive = ShaderPackArchive.open(tempDir)) {
+            var varyings = new VaryingLocationTable();
+            var vertex = LegacyGlslPreprocessor.preprocessSource(archive, "shaders/dh_terrain.vsh",
+                    "void main() { gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }",
+                    ShaderStage.VERTEX, Map.of(), Map.of(), null, null, PassKind.GBUFFER_DH, false, -1f, varyings);
+            var fragment = LegacyGlslPreprocessor.preprocessSource(archive, "shaders/dh_terrain.fsh", """
+                    void main() {
+                        gl_FragData[0] = vec4(1.0);
+                        if (dh_hasTexture()) gl_FragData[0] = dh_sampleTexture();
+                    }
+                    """, ShaderStage.FRAGMENT, Map.of(), Map.of(), null, null, PassKind.GBUFFER_DH, false, -1f, varyings);
+            assertTrue(vertex.preprocessedGlsl().contains("_m_dhTexId ="), "the quad's tile and face reach the fragment");
+            assertTrue(fragment.preprocessedGlsl().contains("textureGrad(dhBlockAtlas"), "mip choice must not jump at block edges");
+            var atlas = fragment.samplerBindings().stream()
+                    .filter(b -> b.canonicalName().equals("dhBlockAtlas")).findFirst().orElseThrow();
+            assertEquals(MetalityFFM.IRIS_SAMP_DHATLAS, LegacyIrisPackLoader.toBinding(MetalityFFM.IRIS_STAGE_GBUFFER,
+                    "dh_terrain", atlas, 4, Set.of(), Map.of()).kind());
+        }
+    }
+
+    /** A pack dissolves near terrain into DH's with discard. Dropping that from solid terrain leaves a hard edge. */
+    @Test
+    void solidTerrainKeepsThePacksFadeWhileDistantHorizonsDraws() throws Exception {
+        Path shaders = Files.createDirectories(tempDir.resolve("shaders"));
+        Files.writeString(shaders.resolve("gbuffers_terrain.vsh"), "void main() { gl_Position = ftransform(); }");
+        Files.writeString(shaders.resolve("gbuffers_terrain.fsh"), """
+                uniform float far;
+                void main() {
+                    if (gl_FragCoord.x > far) discard;
+                    gl_FragData[0] = vec4(1.0, 1.0, 1.0, 0.0);
+                }
+                """);
+        try (var archive = ShaderPackArchive.open(tempDir); var workers = new PassWorkers(1)) {
+            assertFalse(solidTerrain(archive, workers).fsSolid().preprocessedGlsl().contains("discard"),
+                    "without DH the solid program stays free of discard, which is faster");
+            DistantHorizonsSupport.setActive(true);
+            var pass = solidTerrain(archive, workers);
+            String solid = pass.fsSolid().preprocessedGlsl();
+            assertEquals(1, solid.split("discard", -1).length - 1,
+                    "the pack's fade stays, and solid terrain still has no alpha test: " + solid);
+            assertTrue(pass.solidDiscards(), "the Metal translation must not strip it either");
+        }
+    }
+
+    private static LegacyIrisPackLoader.PreparedPass solidTerrain(ShaderPackArchive archive, PassWorkers workers) {
+        return LegacyIrisPackLoader.prepareAll(archive, Map.of(), 0, workers).passes().stream()
+                .filter(p -> p.spec().name().equals("gbuffers_terrain")).findFirst().orElseThrow();
     }
 
     /** Without DH, a program that never mentions it must compile to the same text as before. */

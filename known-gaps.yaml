@@ -1,10 +1,4 @@
 gaps:
-  - id: dh-textured-lods
-    standard: diff-matches-design
-    what: DISTANT_HORIZONS_TEXTURES is not defined and DH's block texture atlas is a no-op, so Unbound shades far terrain with its noise path instead of Iris's textured LODs.
-    why_deferred: Needs a Metal texture behind IDhApiBlockTextureAtlas and the dh_sampleTexture helpers; first cut proves untextured LODs.
-    raised: 2026-12-29
-    status: open
   - id: dh-generic-objects
     standard: diff-matches-design
     what: DH generic objects (DH clouds, beacon beams) are accepted but not drawn.
@@ -19,7 +13,7 @@ gaps:
     status: open
   - id: dh-in-game-proof
     standard: tests-first
-    what: The DH path is checked in game offline in singleplayer only (eight headings, render distance 8). No in-game run against a paired Pumpkin server, no Iris comparison.
+    what: The DH path is checked in game offline in singleplayer only (eight headings and a flight over the join at render distance 8, four headings at 32). No in-game run against a paired Pumpkin server, no Iris comparison.
     why_deferred: Needs a paired local server build and matching Iris captures.
     raised: 2026-12-29
     status: open
@@ -27,11 +21,5 @@ gaps:
     standard: nothing-lost
     what: docs/UNBOUND.md item 9 and requirement R08 still say Distant Horizons is unsupported and must not ship.
     why_deferred: Changing the shipped scope is the maintainer's decision.
-    raised: 2026-12-29
-    status: open
-  - id: dh-near-far-seam
-    standard: diff-matches-design
-    what: Where loaded chunks end, the water has gaps and pale side walls show under DH terrain. Seen in game at render distance 8.
-    why_deferred: Present before the sky order fix and separate from it; cause not yet investigated.
     raised: 2026-12-29
     status: open

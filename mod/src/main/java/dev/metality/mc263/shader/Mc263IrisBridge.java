@@ -910,7 +910,8 @@ public final class Mc263IrisBridge {
      * Culling, depth test and blending follow Iris's DH pipeline.
      */
     public static boolean drawDistantHorizons(int slot, long vertexBuffer, long indexBuffer, boolean indexU16,
-                                              int indexCount, float offX, float offY, float offZ) {
+                                              int indexCount, float offX, float offY, float offZ,
+                                              long blockAtlas) {
         LegacyIrisRuntimePack pack = activeFramePack;
         if (!mainPassInterceptActive || pack == null || indexCount <= 0) return false;
         boolean water = slot == LegacyIrisRuntimePack.SLOT_DH_WATER;
@@ -929,7 +930,7 @@ public final class Mc263IrisBridge {
         if (!pack.gbufferBeginDraw(slot, MetalityFFM.DEPTH_GREATER, true,
                 water ? MetalityFFM.CULL_NONE : MetalityFFM.CULL_BACK, false,
                 water ? MetalityFFM.BLEND_ALPHA : MetalityFFM.BLEND_OPAQUE, DRAW_UBO,
-                vertexBuffer, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L)) {
+                vertexBuffer, 0L, 0L, 0L, blockAtlas, 0L, 0L, 0L, 0L)) {
             return false;
         }
         pack.drawIndexed(indexBuffer, 0L, indexCount, indexU16);
