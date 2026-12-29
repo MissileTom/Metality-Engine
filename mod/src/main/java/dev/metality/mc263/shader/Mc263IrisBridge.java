@@ -834,6 +834,17 @@ public final class Mc263IrisBridge {
         return pack.config().itemIdMap().getOrDefault(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), -1);
     }
 
+    /** Arms, maps and shields have their own textures, so only draws from an item or block atlas count. */
+    private static int heldItemId(LegacyIrisRuntimePack pack, MetalPearlTextureView texture) {
+        var player = Minecraft.getInstance().player;
+        if (player == null || texture == null) return 0;
+        var textures = Minecraft.getInstance().getTextureManager();
+        if (texture != textures.getTexture(TextureAtlas.LOCATION_ITEMS).textureView()
+                && texture != textures.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView()) return 0;
+        return IrisHeldItem.forHandDraw(player.getMainHandItem().getItem(), player.getOffhandItem().getItem(),
+                pack.config().itemIdMap(), pack.config().blockIdMap());
+    }
+
     private static int emittedLight(ItemStack stack) {
         return stack.getItem() instanceof BlockItem block ? block.getBlock().defaultBlockState().getLightEmission() : 0;
     }
@@ -981,7 +992,7 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, 0, packedVtx);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, handPass ? heldItemId(pack, tex0) : 0, packedVtx);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, modR, modG, modB, modA);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
