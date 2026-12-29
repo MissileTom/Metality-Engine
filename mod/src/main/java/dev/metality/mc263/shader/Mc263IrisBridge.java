@@ -21,6 +21,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import net.minecraft.client.Minecraft;
 import net.minecraft.tags.BiomeTags;
@@ -262,6 +263,7 @@ public final class Mc263IrisBridge {
         opaqueCompleted = false;
         activeFramePack = null;
         shadowCasterPack = null;
+        IrisEntityIds.reset();
         hasPrevFrame = false;
         gridDirty = true;
         gridPopulated = false;
@@ -1012,7 +1014,9 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, handPass ? heldItemId(pack, tex0) : 0, packedVtx | glintFlags);
+        int entityId = !handPass && (isEntityLike || slot == LegacyIrisRuntimePack.SLOT_SPIDEREYES)
+                ? IrisEntityIds.forDraw(tex0) : 0;
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, entityId, handPass ? heldItemId(pack, tex0) : 0, packedVtx | glintFlags);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, modR, modG, modB, modA);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
@@ -1049,6 +1053,12 @@ public final class Mc263IrisBridge {
                 t2Handle, s2Handle,
                 t1Handle
         );
+    }
+
+    /** The pack's entity numbers, empty while no pack is drawing. */
+    static Map<String, Integer> entityNumbers() {
+        LegacyIrisRuntimePack pack = shadowCasterPack;
+        return pack == null || !legacyIrisPackLoaded ? Map.of() : pack.config().entityIdMap();
     }
 
     /** The loaded pack draws a sun or moon shadow map in this dimension. */
