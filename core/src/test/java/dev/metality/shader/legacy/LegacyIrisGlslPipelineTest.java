@@ -358,10 +358,13 @@ public final class LegacyIrisGlslPipelineTest {
                         archive, "shaders/test.vsh", "void main() { gl_Position = ftransform(); }",
                         ShaderStage.VERTEX, Map.of(), Map.of(), null, null, kind, false, -1f,
                         new VaryingLocationTable()).preprocessedGlsl();
-                int check = source.indexOf("if (any(notEqual(_m_cell, _m_base)))");
-                assertTrue(check > source.indexOf("vec3 _m_base =") && check > 0);
-                int restore = source.indexOf("_m_base = _m_cell + _m_jitter;");
-                assertTrue(source.indexOf("round(_m_jitter * 15.0)") > check);
+                // Metal's fast maths does not keep 15.0 / 15.0 equal to 1.0, so a float comparison here
+                // shifts some full blocks and opens a gap round them.
+                int check = source.indexOf("if (any(notEqual(_m_offset, ivec3(0))))");
+                assertTrue(check > source.indexOf("ivec3 _m_offset = _m_packed - 7 - _m_cell * 15;") && check > 0);
+                assertFalse(source.contains("notEqual(_m_cell, _m_base)"));
+                int restore = source.indexOf("_m_base = vec3(_m_cell) + _m_jitter;");
+                assertTrue(source.indexOf("equal(ivec3(round(_m_jitter * 15.0)), _m_offset)") > check);
                 assertTrue(restore > check && restore < source.indexOf("_m_pos = _m_base +"));
             }
         }
