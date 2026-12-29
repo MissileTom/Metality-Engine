@@ -912,7 +912,7 @@ public final class MetalityVideoSettingsScreen extends Screen {
             }
             this.activeTab = Tab.SHADERS;
             rebuildTabContent();
-            showBanner(false, "已匯入 " + importedCount + " 個光影包 (" + lastImportedName + ")");
+            showBanner(false, Component.translatable("metality.message.imported", importedCount, lastImportedName).getString());
         } else if (errorMsg != null) {
             showBanner(true, errorMsg);
         }
@@ -1025,9 +1025,9 @@ public final class MetalityVideoSettingsScreen extends Screen {
         }
 
         if (navH >= 175) {
-            String hint1 = "O 光影選單";
-            String hint2 = "K 快速開關";
-            String hint3 = "R 重載光影";
+            String hint1 = Component.translatable("metality.hint.menu").getString();
+            String hint2 = Component.translatable("metality.hint.toggle").getString();
+            String hint3 = Component.translatable("metality.hint.reload").getString();
             int hy = navY + navH - 40;
             g.fill(navX + 10, hy - 6, navX + navW - 10, hy - 5, MetalityUiTheme.BORDER_SUBTLE);
             g.text(this.font, hint1, navX + 10, hy, MetalityUiTheme.TEXT_MUTED, false);
@@ -1282,10 +1282,10 @@ public final class MetalityVideoSettingsScreen extends Screen {
             }
             Component title = activeTab.label();
             String overview = switch (activeTab) {
-                case GENERAL -> "調整視距、全螢幕與 Vertical Sync (DisplaySync)。所有原生視窗設定均套用 Apple Silicon Metal 呈現。";
-                case QUALITY -> "精細調整環境光遮蔽、雲層、紋理 Mipmap 與各向異性過濾倍率。";
-                case ENGINE -> "釋放 Apple M3–M5 硬體光追 (BVH)、EDR 延伸動態範圍與溫控自適應管線效能。";
-                case SHADERS -> "點擊光影包項目可選取，雙擊可直接啟用；拖曳 .zip 或光影資料夾至視窗即可匯入。";
+                case GENERAL -> Component.translatable("metality.overview.general").getString();
+                case QUALITY -> Component.translatable("metality.overview.quality").getString();
+                case ENGINE -> Component.translatable("metality.overview.engine").getString();
+                case SHADERS -> Component.translatable("metality.overview.shaders").getString();
             };
             if (wideInspector) {
                 g.text(this.font, title, inspectorX + 10, inspectorY + 12, MetalityUiTheme.ACCENT_CYAN, false);
@@ -1435,7 +1435,7 @@ public final class MetalityVideoSettingsScreen extends Screen {
 
         String bodyText = !isCompatible
                 ? compat.detailMessage()
-                : "雙擊光影包即可套用；拖曳 .zip 或資料夾至視窗即可匯入。";
+                : Component.translatable("metality.shaders.how_to_apply").getString();
         int bodyColor = isCompatible ? MetalityUiTheme.TEXT_SECONDARY : MetalityUiTheme.DANGER_RED;
         List<FormattedCharSequence> lines = this.font.split(Component.literal(bodyText), maxW);
         for (FormattedCharSequence line : lines) {
@@ -1577,7 +1577,7 @@ public final class MetalityVideoSettingsScreen extends Screen {
         if (hit(packOpenFolderRect, mx, my)) {
             MetalityUiTheme.playClick(this.minecraft);
             boolean ok = MetalityUiTheme.openDirectoryInOs(Mc263ShaderRuntime.shaderPacksDirectory());
-            showBanner(!ok, ok ? "已在 Finder 開啟 shaderpacks 資料夾" : "無法開啟 shaderpacks 資料夾");
+            showBanner(!ok, Component.translatable(ok ? "metality.message.folder_opened" : "metality.message.folder_failed").getString());
             return true;
         }
         Optional<ActivePackInfo> activeOpt = MetalDeviceBackend.activeInstance()
