@@ -115,6 +115,8 @@ public final class LegacyGlslPreprocessor {
     private static final Pattern LEGACY_GL_BUILTINS_PATTERN = Pattern.compile(
             "\\bgl_(ModelViewProjectionMatrix|ModelViewMatrixInverse|ProjectionMatrixInverse|ModelViewMatrix|ProjectionMatrix|TextureMatrix|NormalMatrix|Vertex|Color|Normal|MultiTexCoord0|MultiTexCoord1|FragColor)\\b"
     );
+    private static final Pattern GLINT_CALL_PATTERN = Pattern.compile("\\bmc_(hasGlint|sampleGlint)\\b");
+    private static final String GLINT_DRAW = "((_metality_DrawMeta.w & " + IrisUniformLayout.DRAW_GLINT + ") != 0)";
     private static final Pattern LEGACY_CUSTOM_ATTRS_PATTERN = Pattern.compile(
             "\\b(mc_Entity|mc_midTexCoord|at_tangent|at_midBlock)\\b"
     );
@@ -222,6 +224,17 @@ public final class LegacyGlslPreprocessor {
             expanded = expanded.replaceAll("\\bdiscard\\s*;", "{}");
         }
 
+        if (stage == ShaderStage.VERTEX && passKind == PassKind.GBUFFER_GENERAL) {
+            expanded = "out vec2 _m_glintCoord;\nflat out vec4 _m_entityColor;\n" + expanded;
+        } else if (stage == ShaderStage.FRAGMENT) {
+            if (GLINT_CALL_PATTERN.matcher(expanded).find()) {
+                expanded = glintFunctions(passKind) + expanded;
+            }
+            if (passKind == PassKind.GBUFFER_GENERAL && expanded.contains("entityColor")) {
+                expanded = "flat in vec4 _m_entityColor;\n" + expanded;
+            }
+        }
+
         List<SamplerBindingSpec> samplerBindings = new ArrayList<>();
         String normalized = normalizeLegacyGlslForSpirv(
                 expanded, stage, passKind, renderTargets, pre.finalMacros(),
@@ -231,6 +244,16 @@ public final class LegacyGlslPreprocessor {
                 normalized, renderTargets, readColortex, readsDepth, usesDiscard,
                 samplesNeighbors, dirs, List.copyOf(samplerBindings)
         );
+    }
+
+    /** Iris offers the shimmer of an enchanted item to packs through these two functions. */
+    private static String glintFunctions(PassKind passKind) {
+        if (passKind != PassKind.GBUFFER_GENERAL) {
+            return "bool mc_hasGlint() { return false; }\nvec3 mc_sampleGlint() { return vec3(0.0); }\n";
+        }
+        return "uniform sampler2D glintTexture;\nin vec2 _m_glintCoord;\n"
+                + "bool mc_hasGlint() { return " + GLINT_DRAW + "; }\n"
+                + "vec3 mc_sampleGlint() { return _metality_TextureMatrix0[2][2] * texture(glintTexture, _m_glintCoord).rgb; }\n";
     }
 
     private static PassKind inferPassKind(String path) {
@@ -668,6 +691,9 @@ public final class LegacyGlslPreprocessor {
         header.append("mat4 _metality_TexMats[8];\n");
         header.append("#define _metality_TextureMatrix _metality_TexMats\n");
         header.append("#define _metality_NormalMatrix mat3(_metality_ModelViewMatrix)\n");
+        if (passKind != PassKind.GBUFFER_GENERAL) {
+            header.append("#define _m_entityColor _metality_EntityColor\n");
+        }
         header.append("vec4 _metality_FogColor4() { return vec4(_m_fogCol_fogStart.rgb, 1.0); }\n");
 
         // Seed Iris 1.6+ implicit globals so shaders using them without `uniform` declarations compile cleanly
@@ -690,7 +716,7 @@ public final class LegacyGlslPreprocessor {
         if (stage == ShaderStage.VERTEX) {
             emitVertexStageAdapter(header, passKind);
             finalBody = injectIntoMainAndPost(finalBody, initCallNames,
-                    buildVertexMainPrologue(passKind),
+                    vertexPrologue(passKind),
                     (passKind != PassKind.FULLSCREEN) ? "\n    gl_Position.z = gl_Position.z * 0.5 + gl_Position.w * 0.5;\n"
                             + "    if (_m_fmt == 14u) gl_Position = vec4(_m_skyTriangle, 1.0, 1.0);\n" : "");
         } else if (stage == ShaderStage.FRAGMENT) {
@@ -797,6 +823,22 @@ public final class LegacyGlslPreprocessor {
                 if (line.charAt(k) == '}') --depth;
             }
         }
+    }
+
+    private static List<String> vertexPrologue(PassKind passKind) {
+        List<String> lines = buildVertexMainPrologue(passKind);
+        if (passKind != PassKind.GBUFFER_GENERAL) return lines;
+        lines = new ArrayList<>(lines);
+        lines.add("    _m_glintCoord = (_metality_TextureMatrix0 * vec4((_metality_DrawMeta.w & "
+                + IrisUniformLayout.DRAW_GLINT_SPECIAL + ") != 0 ? _m_f2(_m_w + 8u) : _m_uv0, 0.0, 1.0)).xy;");
+        // Vanilla's overlay table: rows below 8 tint red (hurt), the others whiten by column (a creeper about to explode).
+        lines.add("    _m_entityColor = _metality_EntityColor;");
+        lines.add("    if (_m_fmt == 2u) {");
+        lines.add("        vec2 _m_uv1 = _m_s16x2(_vboWords[_m_w + 6u]);");
+        lines.add("        _m_entityColor = _m_uv1.y < 8.0 ? vec4(1.0, 0.0, 0.0, 77.0 / 255.0) : vec4(1.0, 1.0, 1.0, _m_uv1.x * 0.05);");
+        lines.add("        if (_m_entityColor.a == 0.0) _m_entityColor.rgb = vec3(0.0);");
+        lines.add("    }");
+        return lines;
     }
 
     private static List<String> buildVertexMainPrologue(PassKind passKind) {
@@ -1013,7 +1055,7 @@ public final class LegacyGlslPreprocessor {
         StringBuilder inject = new StringBuilder();
         inject.append('\n');
         inject.append("    _m_uinit_0();\n");
-        inject.append("    _metality_TexMats[0] = _metality_TextureMatrix0;\n");
+        inject.append("    _metality_TexMats[0] = ").append(GLINT_DRAW).append(" ? mat4(1.0) : _metality_TextureMatrix0;\n");
         inject.append("    _metality_TexMats[1] = _metality_TextureMatrix1;\n");
         for (String p : prologueLines) {
             inject.append(p).append('\n');
@@ -1135,7 +1177,7 @@ public final class LegacyGlslPreprocessor {
         return switch (canon) {
             case "gtexture", "lightmap", "shadowtex0", "shadowtex1" -> 0;
             case "noisetex", "depthtex0", "depthtex1", "depthtex2",
-                    "shadowcolor0", "shadowcolor1", "normals", "specular" -> 1;
+                    "shadowcolor0", "shadowcolor1", "normals", "specular", "glintTexture" -> 1;
             default -> 2;
         };
     }

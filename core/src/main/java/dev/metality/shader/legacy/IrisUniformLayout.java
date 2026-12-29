@@ -170,7 +170,7 @@ public final class IrisUniformLayout {
             Map.entry("cameraPositionInt", "(_m_camInt.xyz)"),
             Map.entry("previousCameraPositionInt", "(_m_prevCamInt.xyz)"),
             // Per-draw uniforms
-            Map.entry("entityColor", "(_metality_EntityColor)"),
+            Map.entry("entityColor", "_m_entityColor"),
             Map.entry("alphaTestRef", "(_metality_ChunkOffsetAndAlphaRef.w)"),
             Map.entry("renderStage", "(_metality_DrawMeta.x)"),
             Map.entry("entityId", "(_metality_DrawMeta.y)"),
@@ -184,7 +184,7 @@ public final class IrisUniformLayout {
             Map.entry("modelViewMatrix", "_metality_ModelViewMatrix"),
             Map.entry("modelViewMatrixInverse", "_metality_ModelViewMatrixInverse"),
             Map.entry("normalMatrix", "mat3(_metality_ModelViewMatrix)"),
-            Map.entry("textureMatrix", "_metality_TextureMatrix0"),
+            Map.entry("textureMatrix", "_metality_TexMats[0]"),
             Map.entry("chunkOffset", "(_metality_ChunkOffsetAndAlphaRef.xyz)"),
             Map.entry("texelSize", "vec2(1.0 / max(_m_viewParams.x, 1.0), 1.0 / max(_m_viewParams.y, 1.0))"),
             Map.entry("isRightHanded", "((_m_camInt.w & " + LEFT_HANDED + ") == 0)"),
@@ -275,6 +275,15 @@ public final class IrisUniformLayout {
         }
         return sb.toString();
     }
+
+    /**
+     * Flags in the fourth draw meta value. A glint draw paints the item and its shimmer together: texture matrix 0 then
+     * moves only the shimmer, and its unused [2][2] element holds the shimmer strength.
+     */
+    public static final int DRAW_GLINT = 1 << 24;
+    /** The shimmer has its own texture coordinates, after the light coordinates. */
+    public static final int DRAW_GLINT_SPECIAL = 1 << 25;
+    public static final int GLINT_STRENGTH_ELEMENT = 10;
 
     public static void writeMat4(MemorySegment seg, long byteOffset, float[] m16) {
         if (m16 == null) return;

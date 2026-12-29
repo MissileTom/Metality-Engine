@@ -613,6 +613,9 @@ public final class LegacyIrisPackLoader {
         if ("normals".equals(n)) {
             return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_OVERLAY, 0, flags, null);
         }
+        if ("glintTexture".equals(n)) {
+            return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_OVERLAY, 1, flags, null);
+        }
         if ("specular".equals(n)) {
             return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_SPECULAR, 0, flags, null);
         }

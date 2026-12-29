@@ -5,6 +5,7 @@ import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.GpuQueryPool;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.UniformType;
@@ -90,11 +91,13 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
     private long boundVb0Off = 0L;
     private MetalPearlBuffer boundVb1;
     private long boundVb1Off = 0L;
+    private RenderPass.RenderArea area;
     private MetalPearlTextureView irisTex0;
     private MetalPearlSampler irisSamp0;
     private MetalPearlTextureView irisTex1;
     private MetalPearlSampler irisSamp1;
     private MetalPearlTextureView irisTex2;
+    private MetalPearlTextureView irisGlint;
     private MetalPearlSampler irisSamp2;
     private MetalPearlBuffer dynTransformsBuf;
     private long dynTransformsOff = 0L;
@@ -204,6 +207,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
         this.irisTex1 = null;
         this.irisSamp1 = null;
         this.irisTex2 = null;
+        this.irisGlint = null;
         this.irisSamp2 = null;
         if (shadowCaptureOnly || (irisIntercept && Mc263IrisBridge.isMainPassInterceptActive())) {
             return;
@@ -318,6 +322,8 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                 if ("Sampler2".equals(uName) || (uName == null && index == 2)) {
                     irisTex2 = texView;
                     irisSamp2 = sampler;
+                } else if ("GlintSampler".equals(uName)) {
+                    irisGlint = texView;
                 } else if ("Sampler1".equals(uName) || (uName == null && index == 1)) {
                     irisTex1 = texView;
                     irisSamp1 = sampler;
@@ -431,8 +437,18 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
     @Override
     public void disableScissor() {
         if (!ended && !shadowCaptureOnly && !(irisIntercept && Mc263IrisBridge.isMainPassInterceptActive())) {
-            nativePass.enableScissor(0, 0, passWidth, passHeight);
+            if (area != null) {
+                nativePass.enableScissor(area.x(), area.y(), area.width(), area.height());
+            } else {
+                nativePass.enableScissor(0, 0, passWidth, passHeight);
+            }
         }
+    }
+
+    /** Keeps draws inside the pass's render area whenever no other scissor is set. */
+    void limitTo(RenderPass.RenderArea area) {
+        this.area = area;
+        disableScissor();
     }
 
     @Override
@@ -501,7 +517,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                 effVb0, effVb0Off,
                 effVb1, effVb1Off,
                 irisTex0, irisSamp0,
-                irisTex1, irisSamp1,
+                irisGlint != null ? irisGlint : irisTex1, irisSamp1,
                 irisTex2, irisSamp2,
                 effDyn, dynTransformsOff,
                 effTerr, terrainUniformOff,

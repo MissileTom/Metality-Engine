@@ -679,6 +679,11 @@ void bind_iris_pass_samplers(
                 break;
             }
             case METALITY_IRIS_SAMP_OVERLAY: {
+                if (sb.index == 1u) { // the shimmer of an enchanted item
+                    tex = overlay_tex ? overlay_tex : p->fallback_black;
+                    samp = p->samp_linear_repeat;
+                    break;
+                }
                 tex = p->fallback_normal;
                 samp = p->samp_nearest_clamp;
                 break;

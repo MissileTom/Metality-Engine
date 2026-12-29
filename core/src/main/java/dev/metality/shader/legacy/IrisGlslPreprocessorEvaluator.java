@@ -129,6 +129,7 @@ public final class IrisGlslPreprocessorEvaluator {
         macros.put("MC_SHADOW_QUALITY", "1.0");
         macros.put("MC_HAND_DEPTH", "0.125");
         macros.put("IS_IRIS", "1");
+        macros.put("IRIS_INLINE_GLINT", "1");
         macros.put("IRIS_VERSION", IRIS_VERSION);
         macros.put("EUPHORIA_PATCHES_UNIFORMS", "1");
         macros.put("EUPHORIA_PATCHES_IS_CURRENT_BIOME_MODDED_UNIFORM", "1");

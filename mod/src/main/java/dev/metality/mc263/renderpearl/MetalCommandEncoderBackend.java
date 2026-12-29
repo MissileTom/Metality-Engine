@@ -5,6 +5,7 @@ import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.buffers.TransientMemory;
 import com.mojang.renderpearl.api.commands.GpuFence;
 import com.mojang.renderpearl.api.commands.GpuQueryPool;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.backend.api.CommandEncoderBackend;
@@ -143,9 +144,12 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
             }
         }
 
-        if (descriptor.renderArea() != null) {
-            width = Math.max(width, descriptor.renderArea().width());
-            height = Math.max(height, descriptor.renderArea().height());
+        RenderPass.RenderArea area = descriptor.renderArea();
+        boolean partial = area != null
+                && (area.x() > 0 || area.y() > 0 || area.width() < width || area.height() < height);
+        if (area != null) {
+            width = Math.max(width, area.width());
+            height = Math.max(height, area.height());
         }
 
         boolean irisIntercept = Mc263IrisBridge.isMainPassInterceptActive()
@@ -156,6 +160,21 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
             return new MetalRenderPassBackend(
                     deviceBackend, null, colorFormats, depthFormat, width, height, false, true
             );
+        }
+
+        if (partial && !irisIntercept) {
+            // A Metal load action clears the whole attachment, so clear only the area with a draw instead.
+            for (int i = 0; i < rawCount; ++i) {
+                float[] c = clearRgbas[i];
+                if (c != null) {
+                    clearArea(colorTexs[i], c[0], c[1], c[2], c[3], null, 0.0, area);
+                    clearRgbas[i] = null;
+                }
+            }
+            if (clearDepth != null) {
+                clearArea(null, 0.0f, 0.0f, 0.0f, 0.0f, depthTex, clearDepth, area);
+                clearDepth = null;
+            }
         }
 
         MetalRenderPass pass;
@@ -174,7 +193,16 @@ public final class MetalCommandEncoderBackend implements CommandEncoderBackend {
                     : nativeEncoder.beginMrtRenderPass(colorTexs, depthTex, clearRgbas, clearDepth, storeColors, true);
         }
         activePass = new MetalRenderPassBackend(deviceBackend, pass, colorFormats, depthFormat, width, height, irisIntercept);
+        if (partial && !irisIntercept) {
+            activePass.limitTo(area);
+        }
         return activePass;
+    }
+
+    private void clearArea(MetalGpuTexture color, float r, float g, float b, float a, MetalGpuTexture depth, double clearDepth,
+            RenderPass.RenderArea area) {
+        nativeEncoder.clearColorAndDepthRegion(color, r, g, b, a, depth, clearDepth, 0,
+                area.x(), area.y(), area.width(), area.height());
     }
 
     @Override

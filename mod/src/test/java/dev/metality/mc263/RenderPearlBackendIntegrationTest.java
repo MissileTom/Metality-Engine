@@ -428,7 +428,7 @@ public final class RenderPearlBackendIntegrationTest {
         }
     }
 
-    private static SpvModule simpleSpv(ShaderType type, ByteBuffer bytes) {
+    static SpvModule simpleSpv(ShaderType type, ByteBuffer bytes) {
         return new SpvModule() {
             @Override public String name() { return type.name(); }
             @Override public String entryPoint() { return "main"; }
@@ -440,7 +440,7 @@ public final class RenderPearlBackendIntegrationTest {
         };
     }
 
-    private static ByteBuffer compileGlslToSpirv(String source, int stageKind, String name) {
+    static ByteBuffer compileGlslToSpirv(String source, int stageKind, String name) {
         long compiler = Shaderc.shaderc_compiler_initialize();
         final long res = Shaderc.shaderc_compile_into_spv(compiler, source, stageKind, name, "main", 0L);
         try {
