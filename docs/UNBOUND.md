@@ -21,7 +21,7 @@ Checked on 29 December 2026 against build `f4591cd`. 176 Java tests pass and 3 s
 | R03 | Partial | Compiler tests pass. A full gameplay state sweep remains. |
 | R04 | Partial | 34 passes load at Normal with no failures. Per-dimension pass manifests remain. |
 | R05 | Open | About 90 stills of one long evening scene, a mob line-up, rain, storm and all three dimensions look the same as Iris by eye. Most were filmed once. Known differences are listed below. |
-| R06 | Partial | Companion mods load together. Toggle tests remain. |
+| R06 | Partial | Every companion mod switches on and off like on Iris, one run each. Only a sky from a resource pack differs, listed below. |
 | R07 | Partial | The pack installs from an empty folder, restarts, upgrades and goes back. Existing profiles stay byte for byte the same. The import inside the Modrinth App itself is untested. |
 | R08 | Partial | Runs offline without a custom server or launcher. |
 | R09 | Open | Two packs, Normal and Performance, are chosen by hand. |
@@ -29,7 +29,7 @@ Checked on 29 December 2026 against build `f4591cd`. 176 Java tests pass and 3 s
 | R11 | Open | Two test clients, one on each pack, pass on a private server. No session with real accounts yet. |
 | R12 | Open | Not evaluated. |
 | R13 | Open | Deferred until local acceptance. |
-| R14 | Partial | A missing shader pack is reported and the game keeps running. Other failure cases remain. |
+| R14 | Partial | A missing shader pack, a missing texture and a broken shader program are reported, and the game keeps running. The last good shaders stay on screen until the file is put back. |
 
 ### Fixed since `9d9cb0da`
 
@@ -49,6 +49,8 @@ Each was seen in the game beside Iris, in one to three runs.
 
 Two test clients joined a private server together, saw and hit each other, shared a chest, used a Nether portal, left and rejoined. Neither crashed and each kept its own settings.
 
+The same two clients then ran for 25 minutes on `f4591cd` with four trips between dimensions: no crash, no failed pass and no slowdown. Memory is not leaking: on a 24 minute flight over new ground everything outside the Java heap stayed level, and the whole game used 4.7 GB against 5.1 GB for Iris on the same flight.
+
 ### Known differences and defects
 
 1. Joining the first world freezes the game for about 5 to 10 seconds while the shaders load. The first trip ever to the End froze for about 7 seconds while macOS built its pipelines. Later trips take about 0.1 seconds.
@@ -61,7 +63,8 @@ Two test clients joined a private server together, saw and hit each other, share
 8. Stars sit in different positions.
 9. Coloured lighting, which is off by default, is not supported. Neither is Distant Horizons: it loads, but no far terrain shows.
 10. After all terrain is rebuilt, such as when shaders are switched off, a distant piece of sea floor can be missing until the player walks about ten blocks. Plain Minecraft without this mod does the same, in 5 of 6 rebuilds. It has not been seen with shaders on, in one view and 8 rebuilds.
-11. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater.
+11. A sky from a resource pack shows only with shaders off. Iris mixes it into the shader sky.
+12. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater.
 
 ### Next
 

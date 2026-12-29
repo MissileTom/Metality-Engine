@@ -26,6 +26,7 @@ In the Modrinth App, open **Settings**, then **Syncing**, and look at **Sync gam
 
 1. Click **Create new instance**, then **Upload a modpack**, and pick the `.mrpack` file you were given. Do not add it to a profile you already have.
 2. A warning lists files it does not recognise. It should name only `metality-mc26.4.1-….jar`. Choose **Install anyway**. If it names anything else, choose **Don't install** and tell us. We have not tested "Sandbox and install".
+3. **Only on a Mac with 8 GB of memory:** open the new profile's settings, then **Java and memory**, turn on custom memory and set it to about 2560 MB. The game itself needs about 2.7 GB more on top of this number, so a large value makes a small Mac slow. A Mac with 16 GB or more needs no change. (Apple menu, then About This Mac, shows the memory.) We worked this out from measurements on the bigger Mac and have not tried it on a small one.
 
 ## First start
 
@@ -48,6 +49,15 @@ If the picture looks wrong, press K to turn the shaders off and K again to turn 
 That is all. You do not need to remove anything. If you copied `options.txt` to your Desktop and your old settings look different, close the game and put that file back in the old profile's folder.
 
 You can delete the new profile later. That also deletes any single-player worlds you made in it.
+
+## Your resource packs
+
+The new profile starts with none. To use yours, copy the files from the `resourcepacks` folder of your old profile into the same folder of the new one, then switch them on in the game under **Options**, **Resource Packs**.
+
+- Default-Dark-Mode, Fancy Crops and enchant-icons work together and look the same as with Iris. Minecraft warns that the first and last were made for an older version. Choose **Yes**. With the dark mode pack some menu titles are hard to read, with Iris too.
+- Dramatic Skys shows only with shaders off. With shaders on you get the normal shader sky.
+- Clean Connected Glass does nothing, because it needs another mod.
+- We have not tested any others.
 
 ## Good to know
 
