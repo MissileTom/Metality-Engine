@@ -18,17 +18,9 @@ Do not send `saves`, `logs`, `screenshots`, `servers.dat`, or the whole folder. 
 
 ## 2. Install
 
-1. Leave your current profile alone. The new one sits beside it.
-2. In the Modrinth App choose **Create new instance**, then **Import from file**, and pick the `.mrpack` we sent.
-3. The app will warn about a file it does not recognise. It should name only `metality-mc26.4.1-….jar`, which is our mod. If it names anything else, stop and tell us.
-4. Press **Play**. The first start takes longer because it builds the shader pack.
-5. To bring your own settings across, close the game and copy your old `options.txt` and the shader `.txt` file into the same places in the new profile. The shader file must be named `ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8.txt`.
+Follow [Install, check and go back](PLAY.md).
 
-Do not add Iris or Sodium to this profile. The game will refuse to start. Take that mod out again, even if the message suggests replacing Metality.
-
-If you see "Shader pack not found", follow the message on screen. The game still works without shaders.
-
-FullBright is installed but switched off, because it changes how the shaders look.
+To bring your own settings across, close the game and copy your old `options.txt` and shader `.txt` file into the same places in the new profile. The shader file must be named `ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8.txt`.
 
 ## 3. The five-minute test
 
@@ -47,4 +39,4 @@ We will send a new `.mrpack`. Import it as another new profile, then copy across
 
 ## 5. Go back
 
-Close the game and play your old profile. Nothing in it was changed. When you no longer want the new one, delete that profile in the Modrinth App. This also deletes any single-player worlds you made in it.
+Quit, then press **Play** on your old profile. [More detail](PLAY.md#go-back-under-a-minute).
