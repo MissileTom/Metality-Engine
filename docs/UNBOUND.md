@@ -12,7 +12,7 @@
 
 ## Progress
 
-Checked on 29 December 2026 against build `c30504c`. 158 Java tests pass and 3 skip because optional shader packs are absent. 5 of 5 native tests and the ABI v2 check pass. "Partial" means there is evidence for part of the requirement. No visual case is accepted yet, so the checklists stay open.
+Checked on 29 December 2026 against build `350c49d`. 171 Java tests pass and 3 skip because optional shader packs are absent. 5 of 5 native tests and the ABI v2 check pass. "Partial" means there is evidence for part of the requirement. No visual case is accepted yet, so the checklists stay open.
 
 | ID | State | Evidence or gap |
 | --- | --- | --- |
@@ -20,13 +20,13 @@ Checked on 29 December 2026 against build `c30504c`. 158 Java tests pass and 3 s
 | R02 | Partial | The patched pack builds itself on first start and loads with its four overrides. Relaunch keeps them. |
 | R03 | Partial | Compiler tests pass. A full gameplay state sweep remains. |
 | R04 | Partial | 34 passes load at Normal with no failures. Per-dimension pass manifests remain. |
-| R05 | Open | 37 matched item, mob and block stills look the same as Iris by eye, one run of this build. Known differences are listed below. |
-| R06 | Open | Companion mods load together. Toggle tests remain. |
-| R07 | Partial | The pack installs from an empty folder, restarts, upgrades, downgrades and goes back. The import inside the Modrinth App itself is untested. |
+| R05 | Open | About 90 stills of one long evening scene, a mob line-up, rain, storm and all three dimensions look the same as Iris by eye. Most were filmed once. Known differences are listed below. |
+| R06 | Partial | Companion mods load together. Toggle tests remain. |
+| R07 | Partial | The pack installs from an empty folder, restarts, upgrades and goes back. Existing profiles stay byte for byte the same. The import inside the Modrinth App itself is untested. |
 | R08 | Partial | Runs offline without a custom server or launcher. |
-| R09 | Open | Presets are chosen by hand. |
+| R09 | Open | Two packs, Normal and Performance, are chosen by hand. |
 | R10 | Partial | An earlier build averaged about 60 FPS against 44 for Iris on one matched route with VSync on. Neo hardware is untested. |
-| R11 | Open | Two test clients pass on a private server. No session with real accounts yet. |
+| R11 | Open | Two test clients, one on each pack, pass on a private server. No session with real accounts yet. |
 | R12 | Open | Not evaluated. |
 | R13 | Open | Deferred until local acceptance. |
 | R14 | Partial | A missing shader pack is reported and the game keeps running. Other failure cases remain. |
@@ -39,26 +39,30 @@ Each was seen in the game beside Iris, in one to three runs.
 - Enchanted items, block breaking cracks, block outlines and item icons draw correctly.
 - Hurt mobs flash red and creepers flash white.
 - Leaves and plants keep their full shape, and the thin gap round some floor blocks is gone.
-- End crystals have their white core.
-- Darkness has the right strength.
-- First visits to the Nether no longer freeze for seconds. Quitting takes under a second.
+- Dirt paths, farmland and slabs beside taller blocks are as bright as on Iris.
+- Glass, ice and water no longer flash brown.
+- Water has the right brightness beside higher blocks and inside stairs, slabs and chests.
+- The corners of the screen no longer darken at night, and Minecraft's blue picture is gone under water. The pack asks for both.
+- Leads are whole. End crystals have their white core. Darkness has the right strength.
+- Shaders for the Nether and the End are now compiled in the background before the first visit. Quitting takes under a second.
 
 Two test clients joined a private server together, saw and hit each other, shared a chest, used a Nether portal, left and rejoined. Neither crashed and each kept its own settings.
 
 ### Known differences and defects
 
-1. **All glass can turn brown for a few seconds** after changing game mode with a teleport. Reproduced on `c30504c`. It must be fixed before release.
-2. The first visit to the End freezes for about five seconds the first time ever, while macOS compiles its shaders.
-3. Held metal items lack the sky reflection that Iris gives them.
-4. The End portal and End gateway draw as flat pink with no stars.
-5. Water beside higher blocks is slightly too bright.
-6. Stars sit in different positions.
-7. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater. It also changes cloud shapes and darkens the noon underwater scene.
-8. Dirt path surfaces were darker than Iris beside taller blocks. The fix is in this build, but its comparison with Iris is not finished.
+1. Joining the first world freezes the game for about 5 to 10 seconds while the shaders load. The first trip ever to the End froze for about 7 seconds while macOS built its pipelines. Later trips take about 0.1 seconds.
+2. The End portal and End gateway draw as flat pink with no stars.
+3. Clear glass lacks the faint milky film that Iris gives it.
+4. Held metal items lack a sky reflection.
+5. Leads and fishing lines cast no shadow.
+6. Entering the Nether shows a blue sky for about 0.2 seconds.
+7. A lit redstone lamp is a darker orange, and dyed text on wall signs a slightly darker red.
+8. Stars sit in different positions.
+9. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater.
 
 ### Next
 
-Close items 1, 2, 5 and 8, rerun V01–V12, then import the pack in the Modrinth App and play with two real accounts. A real MacBook Neo has never run this build.
+Play with two real accounts, import the pack in the Modrinth App, measure a real MacBook Neo, then close V01 to V12 with repeated runs.
 
 ## Scope and decisions
 
