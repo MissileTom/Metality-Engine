@@ -4,6 +4,17 @@ The new setup is a separate profile. Your current profile stays as it is, beside
 
 You need an Apple Silicon Mac with macOS 15 or later, and the Modrinth App with your Minecraft account signed in.
 
+## Which pack
+
+| Your Mac | File |
+| --- | --- |
+| The bigger Mac | `Metality-Unbound-….mrpack` (Normal) |
+| MacBook Neo | `Metality-Unbound-Performance-….mrpack` |
+
+Performance trades some detail for speed: shadows reach less far, and shadows, light shafts and reflections are simpler. Nobody has run either pack on a MacBook Neo yet, so we do not know how well it will run. If it runs badly, [go back](#go-back-under-a-minute) to your old profile.
+
+The two packs make separate profiles, so you can have both.
+
 ## Before you start: one setting
 
 In the Modrinth App, open **Settings**, then **Syncing**, and look at **Sync game settings**.
@@ -40,5 +51,7 @@ You can delete the new profile later. That also deletes any single-player worlds
 
 ## Good to know
 
+- The game freezes for about 5 to 10 seconds the first time you join a world. That is normal. Then wait a minute before you use your first portal.
+- For the best speed, plug the Mac in and turn off Low Power Mode (System Settings, then Battery).
 - Do not add Iris or Sodium to the new profile. The game will refuse to start. Take that mod out again, even if the message suggests replacing Metality.
 - FullBright is installed but switched off, because it changes how the shaders look.

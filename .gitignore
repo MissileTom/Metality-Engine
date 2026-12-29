@@ -20,6 +20,7 @@ sdk/dist/
 # Separate repositories / local raw media
 shaderpacks/
 !packaging/modrinth/defaults/shaderpacks/
+!packaging/modrinth/presets/*/shaderpacks/
 photos/
 
 # Release artifacts (upload to GitHub Releases instead of committing binaries)
