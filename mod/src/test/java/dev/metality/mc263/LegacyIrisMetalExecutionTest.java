@@ -1053,6 +1053,11 @@ public final class LegacyIrisMetalExecutionTest {
                 assertEquals(1.0f, translucentTerrainRed(device, pack, 0xffffffff, water, glass), 0.02f,
                         "the next frame has the newest numbers");
             }
+            // A lead is a strip: with single triangles the lower right half is missing.
+            float[] strip = terrainQuadRed(device, pack, 0xffffffff, null, null, true);
+            float[] single = terrainQuadRed(device, pack, 0xffffffff, null, null, false);
+            assertTrue(strip[1] > 0.2f && strip[2] > 0.2f, "a strip is whole: " + strip[1] + " " + strip[2]);
+            assertTrue(single[1] > 0.2f && single[2] < 0.05f, "the next draw is single triangles again: " + single[1] + " " + single[2]);
         } finally {
             device.close();
         }
@@ -1061,6 +1066,15 @@ public final class LegacyIrisMetalExecutionTest {
     /** Draws one translucent terrain quad with an ABGR vertex colour and returns the red in its middle. */
     private static float translucentTerrainRed(MetalDeviceBackend device, LegacyIrisRuntimePack pack, int colour,
                                                short[] numbers, short[] nextNumbers) {
+        return terrainQuadRed(device, pack, colour, numbers, nextNumbers, null)[0];
+    }
+
+    /**
+     * Red in the middle, the upper left and the lower right of one quad. {@code stripOf} is null for an indexed quad,
+     * else four plain vertices, drawn as a strip when true.
+     */
+    private static float[] terrainQuadRed(MetalDeviceBackend device, LegacyIrisRuntimePack pack, int colour,
+                                          short[] numbers, short[] nextNumbers, Boolean stripOf) {
         final int w = 64, h = 64;
         var gpu = device.metalDevice();
         var ffm = gpu.ffm();
@@ -1073,7 +1087,9 @@ public final class LegacyIrisMetalExecutionTest {
              var readback = gpu.createBuffer((long) w * h * 8L, false);
              var arena = Arena.ofConfined()) {
             var bytes = ByteBuffer.allocateDirect(4 * 28).order(ByteOrder.nativeOrder());
-            float[][] corners = {{-4f, -3.5f, -5f, 0f, 1f}, {-4f, 0.5f, -5f, 0f, 0f}, {4f, 0.5f, -5f, 1f, 0f}, {4f, -3.5f, -5f, 1f, 1f}};
+            float[] left = {-4f, -3.5f, -5f, 0f, 1f}, top = {-4f, 0.5f, -5f, 0f, 0f};
+            float[] far = {4f, 0.5f, -5f, 1f, 0f}, right = {4f, -3.5f, -5f, 1f, 1f};
+            float[][] corners = stripOf == null ? new float[][] {left, top, far, right} : new float[][] {left, right, top, far};
             for (float[] c : corners) {
                 bytes.putFloat(c[0]).putFloat(c[1]).putFloat(c[2]).putInt(colour).putFloat(c[3]).putFloat(c[4]);
                 bytes.putShort((short) 240).putShort((short) 240);
@@ -1093,14 +1109,24 @@ public final class LegacyIrisMetalExecutionTest {
             assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_WATER,
                     MetalityFFM.DEPTH_GREATER, true, MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw,
                     quad.handle(), 0L, 0L, 0L, white.handle(), 0L, white.handle(), 0L, 0L));
-            ffm.cmdDrawIndexedInstanced(gpu.nativeContext(), indices.handle(), 0L, 6, false, 1, 0, 0);
+            if (stripOf == null) {
+                ffm.cmdDrawIndexedInstanced(gpu.nativeContext(), indices.handle(), 0L, 6, false, 1, 0, 0);
+            } else {
+                if (stripOf) ffm.cmdSetTopology(gpu.nativeContext(), MetalityFFM.TOPOLOGY_TRIANGLE_STRIP);
+                ffm.cmdDraw(gpu.nativeContext(), 0, 4);
+            }
             if (nextNumbers != null) pack.uploadBlockIdGrid(-64, 32, -64, nextNumbers);
             ffm.cmdEndRenderPass(gpu.nativeContext());
             pack.executeDeferred();
             pack.executeCompositeAndFinal(color.handle(), depth.handle());
             ffm.cmdCopyTextureToBuffer(gpu.nativeContext(), color.handle(), readback.handle(), 0L, w * 8, w, h);
             assertTrue(gpu.waitFrameComplete(gpu.endFrame(false), 5000L));
-            return Float.float16ToFloat(readback.cpuSegment().get(ValueLayout.JAVA_SHORT, ((h * 5L / 8) * w + w / 2) * 8L));
+            float[] red = new float[3];
+            int[][] at = {{w / 2, h * 5 / 8}, {w / 4, h * 3 / 8}, {w * 3 / 4, h * 11 / 16}};
+            for (int i = 0; i < 3; i++) {
+                red[i] = Float.float16ToFloat(readback.cpuSegment().get(ValueLayout.JAVA_SHORT, ((long) at[i][1] * w + at[i][0]) * 8L));
+            }
+            return red;
         }
     }
 

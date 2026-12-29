@@ -26,6 +26,11 @@ public final class MetalRenderPass implements AutoCloseable {
         device.ffm().cmdSetPso(device.nativeContext(), psoHandle);
     }
 
+    public void setTopology(int topology) {
+        ensureActive();
+        device.ffm().cmdSetTopology(device.nativeContext(), topology);
+    }
+
     public void setDepthBias(float depthBias, float slopeScale) {
         ensureActive();
         device.ffm().cmdSetDepthBias(device.nativeContext(), depthBias, slopeScale);
