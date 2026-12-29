@@ -68,6 +68,7 @@ public final class IrisPropertiesAndOptionParser {
             boolean supportsColorCorrection,
             List<CustomUniformDecl> customExpressions,
             Map<String, Integer> blockIdMap,
+            IrisBlockRules blockRules,
             Map<String, Integer> itemIdMap,
             Map<String, Integer> entityIdMap
     ) {}
@@ -94,6 +95,8 @@ public final class IrisPropertiesAndOptionParser {
     private static final Pattern PROPS_CUSTOM_DECL = Pattern.compile(
             "^(variable|uniform)\\.([A-Za-z0-9_]+)\\.([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.+)$"
     );
+
+    private static final Pattern TAG_DEFINE_PATTERN = Pattern.compile("^\\s*#define\\s+(\\w+)\\s+(%.*)$");
 
     private IrisPropertiesAndOptionParser() {}
 
@@ -400,6 +403,7 @@ public final class IrisPropertiesAndOptionParser {
                 supportsColorCorrection,
                 Collections.unmodifiableList(customExpressions),
                 Collections.unmodifiableMap(blockIdMap),
+                parseBlockRules(archive, effectiveDefines, optionKinds),
                 parseIdProperties(archive, "item", effectiveDefines, optionKinds),
                 parseIdProperties(archive, "entity", effectiveDefines, optionKinds)
         );
@@ -438,6 +442,20 @@ public final class IrisPropertiesAndOptionParser {
             }
         }
         return Map.copyOf(ids);
+    }
+
+    /** Tag lists reach the pack through #define, which the preprocessor drops, so they travel as "define.name = ...". */
+    private static IrisBlockRules parseBlockRules(ShaderPackArchive archive,
+            Map<String, String> defines, Map<String, OptionKind> kinds) {
+        List<String> lines = new ArrayList<>();
+        for (String line : unfoldPropertyLines(archive.readString("shaders/block.properties").orElse(""))) {
+            Matcher tag = TAG_DEFINE_PATTERN.matcher(line);
+            lines.add(tag.matches() ? "define." + tag.group(1) + " = " + tag.group(2) : line);
+        }
+        Map<String, String> active = new LinkedHashMap<>(defines);
+        active.put("IRIS_TAG_SUPPORT", "2");
+        return new IrisBlockRules(IrisGlslPreprocessorEvaluator
+                .preprocessProperties(unfoldToNewlines(lines), active, kinds).lines().toList());
     }
 
     private static Map<String, Integer> parseBlockProperties(ShaderPackArchive archive) {

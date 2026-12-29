@@ -1408,7 +1408,7 @@ public final class Mc263IrisBridge {
             int cy,
             int cz
     ) {
-        var blockMap = pack.config().blockIdMap();
+        var blockMap = pack.config().blockRules();
         if (blockMap == null || blockMap.isEmpty()) {
             gridPopulated = false;
             return;
