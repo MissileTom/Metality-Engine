@@ -527,8 +527,8 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
         );
         if (begun) {
             // Breaking cracks and decals share their depth with the block below them.
-            lastDepthBiasConst = boundPipeline.depthBiasConstant();
-            lastDepthBiasSlope = boundPipeline.depthBiasSlope();
+            lastDepthBiasConst = Mc263IrisBridge.standardDepthBias(boundPipeline.depthBiasConstant());
+            lastDepthBiasSlope = Mc263IrisBridge.standardDepthBias(boundPipeline.depthBiasSlope());
             hasDepthBias = true;
             nativePass.setDepthBias(lastDepthBiasConst, lastDepthBiasSlope);
         }

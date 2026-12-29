@@ -836,6 +836,11 @@ public final class Mc263IrisBridge {
         return 5;
     }
 
+    /** The game writes depth bias for reversed depth, where larger is nearer. Pack draws use standard depth, where smaller is nearer. */
+    public static float standardDepthBias(float reversedDepthBias) {
+        return 0.0f - reversedDepthBias; // not a plain minus, which would turn 0 into -0
+    }
+
     private static int heldId(LegacyIrisRuntimePack pack, ItemStack stack) {
         return pack.config().itemIdMap().getOrDefault(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), -1);
     }
