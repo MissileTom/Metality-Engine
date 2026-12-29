@@ -1,0 +1,17 @@
+_version = 6
+
+# The server sends far land faster than the mod's own limit of 500 KB a second.
+[server]
+	playerBandwidthLimit = 2048
+
+[client.advanced.graphics.quality]
+	# How far land is drawn, in chunks.
+	lodChunkRenderDistanceRadius = 204
+	# Detail of far land. Lower is faster.
+	horizontalQuality = "LOW"
+
+[client.advanced.autoUpdater]
+	enableAutoUpdater = false
+
+[common.logging.warning]
+	showGarbageCollectorWarning = false

@@ -2,32 +2,33 @@
 
 # Metality Engine
 
-> **Fork roadmap · Minecraft 26.4.1 on Apple Silicon**
-> [Requirements and exact Unbound settings](docs/UNBOUND.md) · [Port checklist](docs/PORT.md) · [Visual tests](docs/PARITY.md) · [Modrinth and device plan](docs/DELIVERY.md)
->
-> This fork targets Complementary Unbound r5.10.1 with Euphoria Patches 1.11.8. The port is planned. The installation instructions below describe the upstream 26.3 build.
-
-A native Apple Silicon (Metal) rendering and shader engine for **Minecraft 26.3 (Fabric)** on macOS.
-
-Built for smooth high-FPS gameplay, lower heat, built-in Connected Glass, and modern shader packs.
-
----
+A native Metal shader engine for Minecraft on Apple Silicon Macs. This fork runs **Minecraft 26.4.1 (Fabric)** with **Complementary Unbound r5.10.1 and Euphoria Patches 1.11.8**, and draws Distant Horizons' far land. It is a fork of [Metality Engine](https://github.com/xushiexpresso15/Metality-Engine), which supports 26.3 and its own Meteor shaders.
 
 ## Requirements
 
-- **Mac**: Apple Silicon (`M1` / `M2` / `M3` / `M4` / `M5`)
-- **macOS**: `15.0` or newer
-- **Minecraft**: `26.3` with **Fabric Loader** (`>= 0.19.5`), **Fabric API**, and **Java 25**
+- An Apple Silicon Mac with macOS 15 or newer
+- The [Modrinth App](https://modrinth.com/app). It installs Fabric and Java for you
+- No Iris or Sodium in the same profile. This mod replaces both
 
----
+## The two setups
 
-## Installation
+| Setup | For | Settings |
+| --- | --- | --- |
+| Full | M3 Pro or better | [`packaging/modrinth/defaults`](packaging/modrinth/defaults) |
+| Performance | MacBook Neo, or more frames on any Mac | The full setup plus [`packaging/modrinth/presets/performance`](packaging/modrinth/presets/performance) |
 
-1. Download `metality-mc26.3-0.1.0-beta.1.jar` from [Releases](https://github.com/xushiexpresso15/Metality-Engine/releases).
-2. Place it in your Minecraft `mods` folder (alongside Fabric API).
-3. Launch Minecraft.
-   - Open **Video Settings** to adjust graphics, **MetalFX** upscaling, or **Connected Glass**.
-   - Press **`O`** (or open **Video Settings → Shader Packs**) to manage shaders.
+The mods and exact versions in both are in [`packaging/modrinth/files.tsv`](packaging/modrinth/files.tsv).
+
+## Install
+
+Build a pack, then import it in Modrinth with **Create new instance**, **Upload a modpack**:
+
+```sh
+scripts/build-modrinth-pack.sh HEAD out               # full
+scripts/build-modrinth-pack.sh HEAD out performance   # performance
+```
+
+[Install, check and go back](docs/PLAY.md) has every step. More: [what works and known problems](docs/UNBOUND.md) · [MacBook Neo](docs/MACBOOK-NEO.md) · [port checklist](docs/PORT.md) · [visual tests](docs/PARITY.md)
 
 ---
 
@@ -36,7 +37,7 @@ Built for smooth high-FPS gameplay, lower heat, built-in Connected Glass, and mo
 - **Native Apple Metal Rendering**: Runs directly on Metal instead of OpenGL for faster frame times and better battery life.
 - **Built-in Connected Glass**: Seamless connected glass blocks and glass panes — works both with and without shaders, including custom resource packs.
 - **MetalFX Upscaling**: Higher frame rates on Retina displays with clean image quality.
-- **Shader Pack Support**: Works with [Meteor Shader](https://github.com/xushiexpresso15/Meteor-shader) (`Meteor Dusk` & `Meteor Zenith`) and compatible Iris/Aperture shader packs.
+- **Shader Pack Support**: Complementary Unbound is the pack this fork tests. Upstream also supports [Meteor Shader](https://github.com/xushiexpresso15/Meteor-shader) (`Meteor Dusk` & `Meteor Zenith`) and compatible Iris/Aperture shader packs.
 
 ---
 

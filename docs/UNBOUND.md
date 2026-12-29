@@ -61,7 +61,7 @@ The same two clients then ran for 25 minutes on `f4591cd` with four trips betwee
 6. Entering the Nether shows a blue sky for about 0.2 seconds.
 7. Dyed text on wall signs is a slightly darker red.
 8. Stars sit in different positions.
-9. Coloured lighting, which is off by default, is not supported. Neither is Distant Horizons: it loads, but no far terrain shows.
+9. Coloured lighting, which is off by default, is not supported.
 10. After all terrain is rebuilt, such as when shaders are switched off, a distant piece of sea floor can be missing until the player walks about ten blocks. Plain Minecraft without this mod does the same, in 5 of 6 rebuilds. It has not been seen with shaders on, in one view and 8 rebuilds.
 11. A sky from a resource pack shows only with shaders off. Iris mixes it into the shader sky.
 12. The Aggressive preset is only 7 to 8% faster than Performance.
@@ -83,7 +83,7 @@ One pack, one patched version, one set of settings. The original Iris render is 
 | R05 | Full visual equivalence including motion and lighting in every dimension | V01–V12 and explicit review |
 | R06 | Retain the Mac's actual client features and default distances | P5 mod isolation and V11 |
 | R07 | Normal Modrinth launch, simple install and reversibility | D1 clean import, upgrade and rollback |
-| R08 | No Distant Horizons, no PC changes, no mandatory custom server or launcher | D1 package inspection and offline test |
+| R08 | Distant Horizons only for far land the server or player already has, no PC changes, no mandatory custom server or launcher | D1 package inspection and offline test |
 | R09 | Auto device choice, manual override, safe unknown-device default | D2 selection tests |
 | R10 | M3 Pro first, then Neo with measured limits and repeatable performance | D3 matched runs and real hardware evidence |
 | R11 | Play the existing world on native 26.4.1 Pumpkin over Tailscale | P5 authenticated session and V12 |

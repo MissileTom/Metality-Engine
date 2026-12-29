@@ -11,7 +11,7 @@ You need an Apple Silicon Mac with macOS 15 or later, and the Modrinth App with 
 | The bigger Mac | `Metality-Unbound-….mrpack` (Normal) |
 | MacBook Neo | `Metality-Unbound-Performance-….mrpack` |
 
-Performance trades some detail for speed: shadows reach less far, and shadows, light shafts and reflections are simpler. Nobody has run either pack on a MacBook Neo yet, so we do not know how well it will run. If it runs badly, [go back](#go-back-under-a-minute) to your old profile.
+Both packs draw far land with Distant Horizons. Performance trades some detail for speed: the picture is drawn at 67% size and scaled up, far land is simpler, shadows reach less far, and shadows, light shafts and reflections are simpler. It is also the better choice on a bigger Mac if you want more frames. Nobody has run either pack on a MacBook Neo yet, so we do not know how well it will run. If it runs badly, [go back](#go-back-under-a-minute) to your old profile.
 
 The two packs make separate profiles, so you can have both.
 
@@ -67,4 +67,5 @@ The new profile starts with none. To use yours, copy the files from the `resourc
 - For the best speed, plug the Mac in and turn off Low Power Mode (System Settings, then Battery).
 - Do not add Iris or Sodium to the new profile. The game will refuse to start. Take that mod out again, even if the message suggests replacing Metality.
 - Do not update the mods in the new profile, even if the Modrinth App offers it. These exact versions were tested together.
+- Your Render Distance starts at 6. Beyond that, Distant Horizons draws the land. A server without far land support only fills it in as you explore.
 - FullBright is installed but switched off, because it changes how the shaders look.

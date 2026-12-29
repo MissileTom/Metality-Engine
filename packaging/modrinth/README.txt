@@ -7,6 +7,8 @@ Euphoria Patches by SpacEagle17 (https://euphoriapatches.com). Neither is inside
 pack. Your launcher downloads both from Modrinth, and Euphoria Patches builds the
 finished shader pack on your Mac the first time the game starts.
 
+Far land: Distant Horizons by James Seibel and contributors, also downloaded from Modrinth.
+
 Your settings: this pack only supplies a settings file when you do not have one yet.
 It never replaces yours.
 

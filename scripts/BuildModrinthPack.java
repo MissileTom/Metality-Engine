@@ -14,7 +14,8 @@ import java.util.zip.*;
  *
  * The pack holds only our jar and default settings. Every other file is an official download pinned in
  * packaging/modrinth/files.tsv. The same inputs always give the same bytes. A preset is a folder in
- * packaging/modrinth/presets whose settings files are added to the defaults; the pack then has its own profile name.
+ * packaging/modrinth/presets whose settings files are added to the defaults, or replace the default with the same
+ * name; the pack then has its own profile name.
  */
 public final class BuildModrinthPack {
     static final Path ROOT = Path.of("").toAbsolutePath();
@@ -46,7 +47,7 @@ public final class BuildModrinthPack {
         // Defaults go through YOSBR, which only copies a file the player does not have yet.
         // Placing them directly would let the launcher replace the player's own settings on an update.
         Path defaults = ROOT.resolve("packaging/modrinth/defaults");
-        addSettings(entries, defaults);
+        addSettings(entries, defaults, false);
         // Without this file every player starts with the shader pack's own look instead of ours, and nothing reports it.
         Properties engine = new Properties();
         try (Reader in = Files.newBufferedReader(defaults.resolve("config/metality.properties"))) { engine.load(in); }
@@ -55,7 +56,7 @@ public final class BuildModrinthPack {
         if (!preset.isEmpty()) {
             Path folder = ROOT.resolve("packaging/modrinth/presets").resolve(preset);
             if (!preset.matches("[a-z]+") || !Files.isDirectory(folder)) throw new IOException("No such preset: " + preset);
-            addSettings(entries, folder);
+            addSettings(entries, folder, true);
             // The game only reads this exact name. With any other, the pack would silently be the normal one.
             String choices = "shaderpacks/" + engine.getProperty("activeShaderPack").replaceAll("[^A-Za-z0-9._-]", "_") + ".properties";
             if (!entries.containsKey("overrides/config/yosbr/" + choices)) throw new IOException("The preset has no " + choices);
@@ -76,14 +77,14 @@ public final class BuildModrinthPack {
         System.out.print(record);
     }
 
-    /** Adds a folder of settings files. Two folders may not set the same file: one would silently win. */
-    static void addSettings(Map<String, byte[]> entries, Path folder) throws IOException {
+    /** Adds a folder of settings files. Only a preset may replace a file that is already there. */
+    static void addSettings(Map<String, byte[]> entries, Path folder, boolean replace) throws IOException {
         try (var files = Files.walk(folder)) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 String name = folder.relativize(file).toString();
                 if (name.endsWith(".DS_Store")) continue;
-                if (!name.matches(".*\\.(txt|json|properties)")) throw new IOException("Only settings files belong here: " + file);
-                if (entries.put("overrides/config/yosbr/" + name, Files.readAllBytes(file)) != null) throw new IOException("Set twice: " + name);
+                if (!name.matches(".*\\.(txt|json|properties|toml)")) throw new IOException("Only settings files belong here: " + file);
+                if (entries.put("overrides/config/yosbr/" + name, Files.readAllBytes(file)) != null && !replace) throw new IOException("Set twice: " + name);
             }
         }
     }
