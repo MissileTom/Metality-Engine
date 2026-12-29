@@ -24,9 +24,9 @@ Do not send `saves`, `logs`, `screenshots`, `servers.dat`, or the whole folder. 
 4. Press **Play**. The first start takes longer because it builds the shader pack.
 5. To bring your own settings across, close the game and copy your old `options.txt` and the shader `.txt` file into the same places in the new profile. The shader file must be named `ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8.txt`.
 
-Do not add Iris or Sodium to this profile. The game will refuse to start and name the mod to remove.
+Do not add Iris or Sodium to this profile. The game will refuse to start. Take that mod out again, even if the message suggests replacing Metality.
 
-If you see "Shader pack not ready", follow the message on screen. The game still works without shaders.
+If you see "Shader pack not found", follow the message on screen. The game still works without shaders.
 
 FullBright is installed but switched off, because it changes how the shaders look.
 

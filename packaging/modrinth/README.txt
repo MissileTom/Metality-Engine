@@ -11,7 +11,7 @@ Your settings: this pack only supplies a settings file when you do not have one 
 It never replaces yours.
 
 Do not add Iris, Sodium or another shader mod to this profile. The game will refuse to
-start and say which mod to remove.
+start. Take that mod out again, even if the message suggests replacing Metality.
 
 Metality is licensed under Apache 2.0. See Metality-LICENSE.txt.
 Source: https://github.com/MissileTom/Metality-Engine
