@@ -1,5 +1,6 @@
 package dev.metality.mc263.world;
 
+import dev.metality.shader.legacy.IrisBlockRules;
 import dev.metality.api.MetalityApi;
 import dev.metality.api.material.BlockMaterialDescriptor;
 import dev.metality.api.material.BlockMaterialRegistry;
@@ -95,7 +96,7 @@ public final class Mc263ChunkAdapter {
             Arena.ofAuto().allocate(65_536L * 18L, 8L);
     private static volatile int[] stateIdToMaterialCache = new int[INITIAL_STATE_CACHE_CAP];
     private static volatile int[] stateIdToIrisBlockIdCache = new int[INITIAL_STATE_CACHE_CAP];
-    private static volatile Map<String, Integer> cachedIrisBlockMapRef = null;
+    private static volatile IrisBlockRules cachedIrisBlockMapRef = null;
     // Packed per-BlockState rawId tint cache: 0=unset, bits[24..27]=TINT_KIND_*, bits[0..23]=0xBBGGRR (when FIXED_BGR)
     private static volatile int[] stateTintPackedCache = new int[INITIAL_STATE_CACHE_CAP];
     // Per-BlockState heightmap class cache: 0=unset, 1=ignore, 2=solid roof, 3=leaves, 4=bottom-only slab/stair
@@ -1509,19 +1510,19 @@ public final class Mc263ChunkAdapter {
      */
     public static void fillIrisBlockIdGrid(
             net.minecraft.client.multiplayer.ClientLevel level,
-            Map<String, Integer> blockIdMap,
+            IrisBlockRules blockRules,
             int originX,
             int originY,
             int originZ,
             MemorySegment out256x128x256
     ) {
-        stageMaterialColumns(level, blockIdMap, originX, originY, originZ, out256x128x256, 0, 256, 0, 0, 0);
+        stageMaterialColumns(level, blockRules, originX, originY, originZ, out256x128x256, 0, 256, 0, 0, 0);
     }
 
     /** Shift existing material data, then refresh incoming sections and the scheduled columns. */
     public static void stageMaterialColumns(
             net.minecraft.client.multiplayer.ClientLevel level,
-            Map<String, Integer> blockIdMap,
+            IrisBlockRules blockRules,
             int originX, int originY, int originZ,
             MemorySegment out256x128x256, int first, int end,
             int dx, int dy, int dz
@@ -1531,10 +1532,10 @@ public final class Mc263ChunkAdapter {
         boolean full = first == 0 && end == 256;
         if (full) out256x128x256.fill((byte) 0);
         else window.slide(out256x128x256);
-        if (level == null || blockIdMap == null || blockIdMap.isEmpty()) {
+        if (level == null || blockRules == null || blockRules.isEmpty()) {
             return;
         }
-        int[] cache = getOrRebuildIrisIdCache(blockIdMap);
+        int[] cache = getOrRebuildIrisIdCache(blockRules);
         int baseChunkX = originX >> 4;
         int baseChunkZ = originZ >> 4;
         int minSecY = level.getMinSectionY();
@@ -1582,7 +1583,7 @@ public final class Mc263ChunkAdapter {
                             if (st.isAir()) {
                                 continue;
                             }
-                            int mapped = lookupIrisIdFast(st, cache, blockIdMap);
+                            int mapped = lookupIrisIdFast(st, cache, blockRules);
                             if (mapped > 0) {
                                 out256x128x256.set(ValueLayout.JAVA_SHORT, ((long) (baseIdx + lx)) << 1L, (short) mapped);
                             }
@@ -1592,10 +1593,10 @@ public final class Mc263ChunkAdapter {
             }
         }
     }
-    private static synchronized int[] getOrRebuildIrisIdCache(Map<String, Integer> blockIdMap) {
-        if (cachedIrisBlockMapRef != blockIdMap) {
+    private static synchronized int[] getOrRebuildIrisIdCache(IrisBlockRules blockRules) {
+        if (cachedIrisBlockMapRef != blockRules) {
             Arrays.fill(stateIdToIrisBlockIdCache, -1);
-            cachedIrisBlockMapRef = blockIdMap;
+            cachedIrisBlockMapRef = blockRules;
         }
         return stateIdToIrisBlockIdCache;
     }
@@ -1607,7 +1608,25 @@ public final class Mc263ChunkAdapter {
         return holdsWater ? id | 0x8000 : id;
     }
 
-    private static int lookupIrisIdFast(BlockState state, int[] cache, Map<String, Integer> blockIdMap) {
+    /** The pack's number for this exact state, such as vines with berries, or 0. */
+    static int irisId(BlockState state, IrisBlockRules rules) {
+        var definition = state.getBlock().getStateDefinition();
+        int id = rules.resolve(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(),
+                name -> {
+                    var property = definition.getProperty(name);
+                    return property == null ? null : valueName(state, property);
+                },
+                tag -> state.is(net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.BLOCK,
+                        net.minecraft.resources.Identifier.parse(tag))));
+        return id > 0 && id < 0x8000 ? id : 0; // the top bit is the water mark
+    }
+
+    private static <T extends Comparable<T>> String valueName(
+            BlockState state, net.minecraft.world.level.block.state.properties.Property<T> property) {
+        return property.getName(state.getValue(property));
+    }
+
+    static int lookupIrisIdFast(BlockState state, int[] cache, IrisBlockRules blockRules) {
         int rawId = Block.getId(state);
         if (rawId >= 0 && rawId < cache.length) {
             int cached = cache[rawId];
@@ -1615,18 +1634,7 @@ public final class Mc263ChunkAdapter {
                 return cached;
             }
         }
-        var key = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        int resolved = 0;
-        if (key != null) {
-            String full = key.toString();
-            Integer id = blockIdMap.get(full);
-            if (id == null) {
-                id = blockIdMap.get(key.getPath());
-            }
-            if (id != null && id > 0) {
-                resolved = id;
-            }
-        }
+        int resolved = irisId(state, blockRules);
         resolved = markWater(state, resolved);
         if (rawId >= 0 && rawId < cache.length) {
             cache[rawId] = resolved;
