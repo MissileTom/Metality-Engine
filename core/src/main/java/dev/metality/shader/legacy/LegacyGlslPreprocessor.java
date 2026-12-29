@@ -740,7 +740,8 @@ public final class LegacyGlslPreprocessor {
                 header.append("vec4 _metality_discardOut;\n");
             }
             String alphaEpilogue = (!stripDiscardForSolidHsr && alphaTestRef >= 0.0f && fragDataIndices.contains(0))
-                    ? ("\n    if (_metality_fragData_0.a <= " + alphaTestRef + ") { discard; }\n")
+                    ? ("\n    if (_metality_fragData_0.a <= max(" + alphaTestRef
+                            + ", _metality_ChunkOffsetAndAlphaRef.w)) { discard; }\n")
                     : "";
             finalBody = injectIntoMainAndPost(finalBody, initCallNames, List.of(), alphaEpilogue);
         }

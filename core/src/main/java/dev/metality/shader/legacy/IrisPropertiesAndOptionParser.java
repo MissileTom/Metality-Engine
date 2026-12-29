@@ -62,6 +62,7 @@ public final class IrisPropertiesAndOptionParser {
             boolean shadowBlockEntities,
             boolean shadowPlayer,
             boolean shadowCullingReversed,
+            float entityShadowDistanceMul,
             boolean supportsColorCorrection,
             List<CustomUniformDecl> customExpressions,
             Map<String, Integer> blockIdMap,
@@ -92,6 +93,17 @@ public final class IrisPropertiesAndOptionParser {
     );
 
     private IrisPropertiesAndOptionParser() {}
+
+    /** Complementary scales entity shadows by this option everywhere except the End. Other packs keep Iris's 1.0. */
+    private static float entityShadowDistanceMul(Map<String, String> defines, int dimension) {
+        String value = defines.get("ENTITY_SHADOW_DISTANCE");
+        if (value == null || dimension == 1) return 1f;
+        try {
+            return Math.clamp(Float.parseFloat(value.trim()), 0f, 1f);
+        } catch (NumberFormatException e) {
+            return 1f;
+        }
+    }
 
     public static ParsedMetadata parse(ShaderPackArchive archive, Map<String, String> overrides) {
         return parse(archive, overrides, 0);
@@ -373,6 +385,7 @@ public final class IrisPropertiesAndOptionParser {
                 shadowBlockEntities,
                 shadowPlayer,
                 shadowCullingReversed,
+                entityShadowDistanceMul(effectiveDefines, dimension),
                 supportsColorCorrection,
                 Collections.unmodifiableList(customExpressions),
                 Collections.unmodifiableMap(blockIdMap),

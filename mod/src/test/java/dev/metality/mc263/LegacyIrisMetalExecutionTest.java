@@ -899,6 +899,68 @@ public final class LegacyIrisMetalExecutionTest {
         }
     }
 
+    /** Iris samples the block atlas with nearest texels but blends between mip levels. */
+    @Test
+    void defaultAtlasSamplerBlendsMipLevels() throws Exception {
+        var shaders = Files.createDirectories(tempDir.resolve("mips/shaders"));
+        Files.writeString(shaders.resolve("gbuffers_entities.vsh"),
+                "varying vec2 uv;\nvoid main() { gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }");
+        Files.writeString(shaders.resolve("gbuffers_entities.fsh"),
+                "uniform sampler2D texture;\nvarying vec2 uv;\n"
+                        + "void main() { gl_FragData[0] = vec4(texture2DLod(texture, uv, 0.5).rgb, 1.0); }");
+        Files.writeString(shaders.resolve("final.fsh"),
+                "uniform sampler2D colortex0;\nuniform float viewWidth;\nuniform float viewHeight;\n"
+                        + "void main() { gl_FragColor = texture2D(colortex0, gl_FragCoord.xy / vec2(viewWidth, viewHeight)); }");
+        new MetalRenderPearlBackend(tempDir).loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        try {
+            final int w = 64, h = 64;
+            var gpu = device.metalDevice();
+            var ffm = gpu.ffm();
+            device.publicEngine().shaders().loadPack(tempDir.resolve("mips"), w, h, 1.0f);
+            var pack = device.publicEngine().activeLegacyPack();
+            assertNotNull(pack);
+            assertEquals(0, pack.failedPasses(), pack.passCompileErrors().toString());
+            int usage = MetalityFFM.TEX_USAGE_RENDER_TARGET | MetalityFFM.TEX_USAGE_SAMPLED;
+            try (var color = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_RGBA16_FLOAT, usage);
+                 var depth = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_DEPTH32_FLOAT, usage);
+                 var atlas = gpu.createTexture(16, 16, 2, MetalityFFM.FORMAT_RGBA8_UNORM, MetalityFFM.TEX_USAGE_SAMPLED);
+                 var light = createSolidTestTexture(gpu, (byte) 255, (byte) 255, (byte) 255, (byte) 255);
+                 var quad = createEntity36BQuadBuffer(gpu);
+                 var indices = createQuadIndexBuffer(gpu);
+                 var readback = gpu.createBuffer((long) w * h * 8L, false);
+                 var arena = Arena.ofConfined()) {
+                for (int mip = 0; mip < 2; mip++) {
+                    int size = 16 >> mip;
+                    var pixels = ByteBuffer.allocateDirect(size * size * 4);
+                    while (pixels.hasRemaining()) pixels.put((byte) (mip == 0 ? 255 : 0));
+                    gpu.commandEncoder().writeToTexture(atlas, mip, 0, 0, size, size, pixels.flip(), size * 4);
+                }
+                var frame = arena.allocate(2192L, 16L);
+                var draw = arena.allocate(512L, 16L);
+                populateTestUniforms(frame, draw, w, h);
+                IrisUniformLayout.writeVec4(draw, 464, 0f, 0f, 0f, -1f);
+                IrisUniformLayout.writeIvec4(draw, 480, 11, 0, 0, 2 | (9 << 8));
+                gpu.beginFrame();
+                pack.frameBegin(MemorySegment.NULL, w, h, frame);
+                assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_ENTITIES,
+                        MetalityFFM.DEPTH_GREATER, true, MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw,
+                        quad.handle(), 0L, 0L, 0L, atlas.handle(), 0L, light.handle(), 0L, 0L));
+                ffm.cmdDrawIndexedInstanced(gpu.nativeContext(), indices.handle(), 0L, 6, false, 1, 0, 0);
+                ffm.cmdEndRenderPass(gpu.nativeContext());
+                pack.executeDeferred();
+                pack.executeCompositeAndFinal(color.handle(), depth.handle());
+                ffm.cmdCopyTextureToBuffer(gpu.nativeContext(), color.handle(), readback.handle(), 0L, w * 8, w, h);
+                assertTrue(gpu.waitFrameComplete(gpu.endFrame(false), 5000L));
+                float red = Float.float16ToFloat(readback.cpuSegment()
+                        .get(ValueLayout.JAVA_SHORT, ((h * 5L / 8) * w + w / 2) * 8L));
+                assertEquals(0.5f, red, 0.02f, "level 0 is white and level 1 is black");
+            }
+        } finally {
+            device.close();
+        }
+    }
+
     private static MetalGpuTexture createHalfRedHalfTransparentEntityTex(MetalGpuDevice gpu) {
         MetalGpuTexture tex = gpu.createTexture(16, 16, 1, MetalityFFM.FORMAT_RGBA8_UNORM, MetalityFFM.TEX_USAGE_SAMPLED);
         ByteBuffer px = ByteBuffer.allocateDirect(16 * 16 * 4);

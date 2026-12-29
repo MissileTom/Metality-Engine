@@ -194,6 +194,8 @@ public final class Mc263IrisBridge {
     private static volatile long capturedMainColorHandle = 0L;
     private static volatile long capturedMainDepthHandle = 0L;
     private static volatile LegacyIrisRuntimePack activeFramePack = null;
+    /** The pack of the last started frame. Entities are extracted before the next frame activates one. */
+    private static volatile LegacyIrisRuntimePack shadowCasterPack = null;
 
     private static LegacyIrisRuntimePack rejectedSource;
     private static int rejectedDimension;
@@ -259,6 +261,7 @@ public final class Mc263IrisBridge {
         shadowPassActive = false;
         opaqueCompleted = false;
         activeFramePack = null;
+        shadowCasterPack = null;
         hasPrevFrame = false;
         gridDirty = true;
         gridPopulated = false;
@@ -797,6 +800,7 @@ public final class Mc263IrisBridge {
         if (started) {
             handPass = false;
             activeFramePack = pack;
+            shadowCasterPack = pack;
             mainPassInterceptActive = true;
             opaqueCompleted = false;
         }
@@ -990,7 +994,8 @@ public final class Mc263IrisBridge {
             chunkOffZ += (cz - camIntZ) - camFractZ;
         }
 
-        float alphaTestRef = resolveDrawAlphaRef(pack.config(), pName, isSolidTerrain);
+        float alphaTestRef = resolveDrawAlphaRef(pack.config(), pName, isSolidTerrain,
+                IrisAlphaTest.isSectionCutout(pName, pipeline.packedTerrain()));
         int renderStage = mapPipelineToRenderStage(pName, slot);
 
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV, M16_DRAW_MV);
@@ -1041,8 +1046,18 @@ public final class Mc263IrisBridge {
         );
     }
 
-    public static boolean shouldRenderPlayerShadow() {
-        return isShadowPassActive() && activeFramePack.config().shadowPlayer();
+    /** The loaded pack draws a sun or moon shadow map in this dimension. */
+    public static boolean hasShadowMap(ClientLevel level) {
+        LegacyIrisRuntimePack pack = shadowCasterPack;
+        return legacyIrisPackLoaded && pack != null && pack.isReady() && pack.hasShadowShader()
+                && !dimensionIsNonOverworld(level);
+    }
+
+    public static boolean castsShadow(boolean localPlayer, boolean spectator,
+                                      double dx, double dy, double dz, float size) {
+        LegacyIrisRuntimePack pack = shadowCasterPack;
+        return pack != null && IrisShadowCasters.casts(pack.config().shadowEntities(), pack.config().shadowPlayer(),
+                localPlayer, spectator, dx, dy, dz, size, IrisShadowCasters.range(pack.config(), pack.shadowDistance()));
     }
 
     public static boolean prepareAndBeginIrisShadowDraw(
@@ -1059,7 +1074,7 @@ public final class Mc263IrisBridge {
             return false;
         }
         String pName = pipeline.name() != null ? pipeline.name().toLowerCase(Locale.ROOT) : "";
-        boolean isSolidTerrain = pName.contains("solid") && !pName.contains("cutout") && !pName.contains("translucent");
+        boolean isSolidTerrain = pipeline.packedTerrain() && pName.contains("solid") && !pName.contains("cutout") && !pName.contains("translucent");
         int packedVtx = mapVertexFormatMeta(pipeline, vb1 != null);
 
         float chunkOffX = 0.0f, chunkOffY = 0.0f, chunkOffZ = 0.0f;
@@ -1077,8 +1092,8 @@ public final class Mc263IrisBridge {
         System.arraycopy(M16_SHAD_MV, 0, M16_SHADOW_DRAW_MV, 0, 16);
         System.arraycopy(M16_SHAD_MV_INV, 0, M16_SHADOW_DRAW_MV_INV, 0, 16);
         System.arraycopy(M16_SHAD_MVP, 0, M16_SHADOW_DRAW_MVP, 0, 16);
-        if (pName.endsWith("/entity_shadow")) return false;
-        boolean entity = !pipeline.packedTerrain() && pName.contains("entity");
+        if (!pipeline.packedTerrain() && !pipeline.isEntityShadowCaster()) return false;
+        boolean entity = !pipeline.packedTerrain();
         if (entity && dynamicTransforms != null && !dynamicTransforms.isClosed()
                 && dynamicOffset + 64L <= dynamicTransforms.nativeBuffer().sizeBytes()) {
             MemorySegment.copy(dynamicTransforms.nativeBuffer().cpuSegment(), ValueLayout.JAVA_FLOAT,
@@ -1089,7 +1104,9 @@ public final class Mc263IrisBridge {
             if (AUDIT && irisFrameCounter == 960) LOGGER.info("IRIS shadow caster={}", pName);
         }
 
-        float alphaTestRef = isSolidTerrain ? -1.0f : resolveShadowAlphaRef(pack.config());
+        float alphaTestRef = isSolidTerrain ? -1.0f : IrisAlphaTest.cutout(
+                pack.config().alphaTestThresholds(), pack.config().worldPrefix(),
+                IrisAlphaTest.isSectionCutout(pName, pipeline.packedTerrain()), true);
         int cullMode = (isSolidTerrain && pack.config().shadowCullingReversed())
                 ? MetalityFFM.CULL_FRONT
                 : MetalityFFM.CULL_NONE;
@@ -1103,7 +1120,8 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, entity ? 11 : isSolidTerrain ? 8 : 10, 0, 0, packedVtx);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, entity ? 11 : isSolidTerrain ? 8 : 10,
+                entity ? 1 : 0, 0, packedVtx);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, 1.0f, 1.0f, 1.0f, 1.0f);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
@@ -1130,14 +1148,6 @@ public final class Mc263IrisBridge {
         if (pipeline.packedTerrain() && Minecraft.getInstance().options.textureFiltering().get()
                 == net.minecraft.client.TextureFilteringMethod.NONE) return 0L;
         return sampler == null ? 0L : sampler.nativeHandle();
-    }
-
-    private static float resolveShadowAlphaRef(IrisPackConfig cfg) {
-        if (cfg != null) {
-            Float f = cfg.alphaTestThresholds().get("shadow");
-            if (f != null) return f;
-        }
-        return 0.1f;
     }
 
     private static int mapPipelineToRenderStage(String pName, int slot) {
@@ -1332,18 +1342,14 @@ public final class Mc263IrisBridge {
         return (fmt & 0xFF) | ((strideWords & 0xFF) << 8) | (isMultidraw ? 0x10000 : 0);
     }
 
-    private static float resolveDrawAlphaRef(IrisPackConfig cfg, String pName, boolean isSolidTerrain) {
+    private static float resolveDrawAlphaRef(IrisPackConfig cfg, String pName, boolean isSolidTerrain,
+                                             boolean section) {
         if (isSolidTerrain) return -1.0f;
         if (pName.contains("text_background")) return -1.0f;
         if (pName.contains("text")) return 0.05f;
         if (pName.contains("cutout") && !pName.contains("entity") && !pName.contains("armor") && !pName.contains("item")) {
-            if (cfg != null) {
-                Float f = cfg.alphaTestThresholds().get("gbuffers_terrain_cutout");
-                if (f != null) return f;
-                f = cfg.alphaTestThresholds().get("gbuffers_terrain");
-                if (f != null) return f;
-            }
-            return 0.1f;
+            return cfg == null ? 0.1f
+                    : IrisAlphaTest.cutout(cfg.alphaTestThresholds(), cfg.worldPrefix(), section, false);
         }
         if (pName.contains("entity") || pName.contains("armor") || pName.contains("item")) {
             if (pName.contains("translucent")) return 0.01f;
