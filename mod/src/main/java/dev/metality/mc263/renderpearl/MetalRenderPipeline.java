@@ -421,7 +421,7 @@ public final class MetalRenderPipeline implements BackendRenderPipeline {
                 || shortName.contains("star") || shortName.contains("sun") || shortName.contains("moon")
                 || shortName.contains("celestial") || shortName.contains("cloud") || shortName.contains("weather")
                 || shortName.contains("rain") || shortName.contains("snow") || shortName.contains("particle")
-                || shortName.contains("glint") || shortName.contains("outline") || shortName.contains("lines")
+                || shortName.equals("glint") || shortName.contains("outline") || shortName.contains("lines")
                 || shortName.contains("line_strip") || shortName.contains("debug") || shortName.contains("text")
                 || shortName.contains("shadow") || shortName.contains("beacon") || shortName.contains("water")
                 || shortName.contains("tripwire") || shortName.contains("leash") || shortName.contains("eyes")

@@ -112,12 +112,12 @@ public abstract class LevelRendererMixin {
                 cameraRenderState.fogData.color
         );
         if (Mc263IrisBridge.isMainPassInterceptActive()) {
-            metality$captureFirstPersonPlayerShadow(cameraRenderState, true);
+            metality$prepareShadowCasters(cameraRenderState);
         }
     }
 
     @Unique
-    private FeatureRenderDispatcher.PreparedFrame metality$playerFrame;
+    private FeatureRenderDispatcher.PreparedFrame metality$casterFrame;
 
     @Unique
     private FeatureRenderDispatcher metality$shadowFeatures;
@@ -126,7 +126,7 @@ public abstract class LevelRendererMixin {
     private RenderBuffers metality$shadowBuffers;
 
     @Unique
-    private FeatureRenderDispatcher metality$playerShadowDispatcher() {
+    private FeatureRenderDispatcher metality$shadowDispatcher() {
         if (metality$shadowFeatures == null) {
             var mc = net.minecraft.client.Minecraft.getInstance();
             metality$shadowBuffers = new RenderBuffers(1);
@@ -137,7 +137,7 @@ public abstract class LevelRendererMixin {
     }
 
     @Inject(method = "close", at = @At("HEAD"))
-    private void metality$closePlayerShadowDispatcher(CallbackInfo ci) {
+    private void metality$closeShadowDispatcher(CallbackInfo ci) {
         if (metality$shadowFeatures != null) {
             metality$shadowFeatures.close();
             metality$shadowFeatures = null;
@@ -159,8 +159,8 @@ public abstract class LevelRendererMixin {
             try {
                 GpuTextureView blockAtlas = this.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
                 chunkSections.renderGroup(ChunkSectionLayerGroup.OPAQUE, renderPass, this.chunkLayerSampler, blockAtlas, fogTextures, false, improvedFog);
-                if (metality$playerFrame != null && Mc263IrisBridge.shouldRenderPlayerShadow()) {
-                    FeatureRenderDispatcher.renderAllFeatures(renderPass, metality$playerFrame);
+                if (metality$casterFrame != null) {
+                    FeatureRenderDispatcher.renderAllFeatures(renderPass, metality$casterFrame);
                 }
                 Mc263IrisBridge.snapshotOpaqueShadowDepth();
                 chunkSections.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, renderPass, this.chunkLayerSampler, blockAtlas, fogTextures, false, improvedFog);
@@ -249,12 +249,12 @@ public abstract class LevelRendererMixin {
             boolean shouldRenderHudEffects,
             CallbackInfo ci
     ) {
-        if (metality$playerFrame != null) {
-            metality$playerFrame.close();
+        if (metality$casterFrame != null) {
+            metality$casterFrame.close();
             metality$shadowBuffers.endFrame();
-            metality$playerFrame = null;
+            metality$casterFrame = null;
         }
-        metality$captureFirstPersonPlayerShadow(cameraRenderState, false);
+        metality$captureFirstPersonPlayerShadow(cameraRenderState);
         // The legacy hand is part of the world G-buffer. Finish after renderItemInHand.
         if (!Mc263IrisBridge.isMainPassInterceptActive()) Mc263ShaderRuntime.executeWorldPostComposition(
                 this.gameRenderer,
@@ -268,12 +268,33 @@ public abstract class LevelRendererMixin {
     }
 
     @Unique
-    private void metality$captureFirstPersonPlayerShadow(CameraRenderState cameraRenderState, boolean prepareIris) {
+    private void metality$prepareShadowCasters(CameraRenderState camera) {
+        var casters = Mc263EntityShadowRecorder.shadowCasters();
+        if (camera == null || casters.isEmpty()) return;
+        Matrix4fStack modelView = RenderSystem.getModelViewStack();
+        modelView.pushMatrix();
+        modelView.mul(camera.viewRotationMatrix);
+        try {
+            PoseStack pose = new PoseStack();
+            for (EntityRenderState caster : casters) {
+                this.entityRenderDispatcher.submit(caster, camera, caster.x - camera.pos.x,
+                        caster.y - camera.pos.y, caster.z - camera.pos.z, pose, this.metality$fpShadowStorage);
+            }
+            // Texture uploads must finish before the world render pass opens.
+            metality$casterFrame = metality$shadowDispatcher().prepareFrame(this.metality$fpShadowStorage);
+        } finally {
+            modelView.popMatrix();
+            casters.clear();
+        }
+    }
+
+    @Unique
+    private void metality$captureFirstPersonPlayerShadow(CameraRenderState cameraRenderState) {
         EntityRenderState fpState = Mc263EntityShadowRecorder.consumeFirstPersonPlayerState();
         if (fpState == null
                 || cameraRenderState == null
-                || (!prepareIris && (!Mc263ShaderRuntime.isApertureWorldShaderActive()
-                || Mc263IrisBridge.isMainPassInterceptActive()))) {
+                || !Mc263ShaderRuntime.isApertureWorldShaderActive()
+                || Mc263IrisBridge.isMainPassInterceptActive()) {
             return;
         }
         RenderTarget mainTarget = this.gameRenderer.mainRenderTarget();
@@ -295,11 +316,6 @@ public abstract class LevelRendererMixin {
                     new PoseStack(),
                     this.metality$fpShadowStorage
             );
-            if (prepareIris) {
-                // Texture uploads must finish before the world render pass opens.
-                metality$playerFrame = metality$playerShadowDispatcher().prepareFrame(this.metality$fpShadowStorage);
-                return;
-            }
             try (FeatureRenderDispatcher.PreparedFrame fpFrame = this.featureRenderDispatcher.prepareFrame(this.metality$fpShadowStorage)) {
                 Mc263EntityShadowRecorder.setShadowCaptureOnly(true);
                 Mc263EntityShadowRecorder.setRecording(true);
