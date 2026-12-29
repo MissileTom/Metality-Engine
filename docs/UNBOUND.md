@@ -91,6 +91,10 @@ SHA-256 fingerprints from the inspected installation. Keep executable files, pac
 
 For the folder hash, skip every hidden path component. Sort regular files by relative POSIX path in Unicode code point order. For each, append its lowercase SHA-256 hex digest, two ASCII spaces, relative path and LF. Hash the concatenated UTF-8 bytes. A timestamp in an options file can change, so compare parsed key/value pairs separately. The two version markers below belong to the patcher.
 
+Without Iris installed, the patcher writes one line differently: the `POPULAR` profile in `shaders.properties` gets `COLORED_LIGHTING=0` instead of `192`. The other 1,023 files are identical, and the default settings do not use that profile. A folder built by the Metality pack has the manifest hash `e531376d063c501ed6df52b0f32570f7c9fd083eb774b27fbb85a95b5fd332e9`.
+
+The imported settings are:
+
 ```properties
 AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE=true
 AAB_FOR_EUPHORIA_PATCHES_VERSION_1_11_8=true

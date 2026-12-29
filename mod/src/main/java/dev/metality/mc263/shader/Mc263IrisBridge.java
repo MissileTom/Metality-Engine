@@ -623,6 +623,8 @@ public final class Mc263IrisBridge {
             nightVision = living.getEffectBlendFactor(MobEffects.NIGHT_VISION, levelRenderState.worldPartialTicks);
             darkness = living.getEffectBlendFactor(MobEffects.DARKNESS, levelRenderState.worldPartialTicks);
         }
+        float[] status = IrisCameraEffects.status(blindness, nightVision, darkness,
+                Minecraft.getInstance().gameRenderer.gameRenderState().lightmapRenderState);
 
         boolean dayPaused = level != null && level.clockManager().getInstance(
                 level.registryAccess().getOrThrow(net.minecraft.world.clock.WorldClocks.OVERWORLD)).isPaused();
@@ -725,6 +727,7 @@ public final class Mc263IrisBridge {
         INPUT_PROVIDER.blindness = blindness;
         INPUT_PROVIDER.nightVision = nightVision;
         INPUT_PROVIDER.darkness = darkness;
+        INPUT_PROVIDER.darknessLight = status[3];
         INPUT_PROVIDER.screenBrightness = screenBrightness;
         INPUT_PROVIDER.mood = playerMood;
         INPUT_PROVIDER.endFlashIntensity = endFlash;
@@ -766,7 +769,7 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_START, fogR, fogG, fogB, fogStart);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_PARAMS, fogEnd, fogDensity, nearPlane, shaderFar);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_VIEW_PARAMS, scaledW, scaledH, screenBrightness, (float) camY);
-        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_STATUS_PARAMS, blindness, nightVision, darkness, darkness);
+        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_STATUS_PARAMS, status[0], status[1], status[2], status[3]);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_LOOK_MOOD, lookX, lookY, lookZ, playerMood);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_EYEPOS_CLOUDH, (float) camX, (float) camY, (float) camZ, cloudH);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_RELEYE_CENTERD, 0.0f, 0.0f, 0.0f, 0.5f);
@@ -833,6 +836,17 @@ public final class Mc263IrisBridge {
 
     private static int heldId(LegacyIrisRuntimePack pack, ItemStack stack) {
         return pack.config().itemIdMap().getOrDefault(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), -1);
+    }
+
+    /** Arms, maps and shields have their own textures, so only draws from an item or block atlas count. */
+    private static int heldItemId(LegacyIrisRuntimePack pack, MetalPearlTextureView texture) {
+        var player = Minecraft.getInstance().player;
+        if (player == null || texture == null) return 0;
+        var textures = Minecraft.getInstance().getTextureManager();
+        if (texture != textures.getTexture(TextureAtlas.LOCATION_ITEMS).textureView()
+                && texture != textures.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView()) return 0;
+        return IrisHeldItem.forHandDraw(player.getMainHandItem().getItem(), player.getOffhandItem().getItem(),
+                pack.config().itemIdMap(), pack.config().blockIdMap());
     }
 
     private static int emittedLight(ItemStack stack) {
@@ -910,9 +924,7 @@ public final class Mc263IrisBridge {
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_TRANS)
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_GLOW);
         boolean solidHsr = isSolidTerrain
-                || (!isTranslucent && !isText && !isEntityLike
-                && !pName.contains("cutout") && !pName.contains("particle")
-                && !pName.contains("armor") && !pName.contains("item"));
+                || (!isTranslucent && !isText && !isEntityLike && usesOpaqueProgram(pName));
         int drawBlendMode;
         if (isSolidTerrain) {
             drawBlendMode = MetalityFFM.BLEND_OPAQUE;
@@ -985,7 +997,7 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, 0, packedVtx);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, handPass ? heldItemId(pack, tex0) : 0, packedVtx);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, modR, modG, modB, modA);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
@@ -1161,6 +1173,12 @@ public final class Mc263IrisBridge {
         };
     }
 
+    /** False when the program must keep its alpha test, because the opaque variant drops every discard. */
+    static boolean usesOpaqueProgram(String pName) {
+        return !pName.contains("cutout") && !pName.contains("particle")
+                && !pName.contains("armor") && !pName.contains("item") && !pName.contains("crumbling");
+    }
+
     public static int mapPipelineToGbufferSlot(String pName) {
         if (pName == null) return LegacyIrisRuntimePack.SLOT_TEXTURED_LIT;
         if (pName.contains("solid_terrain") || pName.contains("terrain_solid") || pName.endsWith("/solid")) {
@@ -1292,7 +1310,8 @@ public final class Mc263IrisBridge {
                 fmt = 6; // POSITION_TEX
             }
         } else if (stride0 == 24) {
-            fmt = 7; // POSITION_TEX_COLOR
+            boolean line = attrCount >= 3 && attrs[1].format() == MetalityFFM.VTX_UBYTE4_NORM;
+            fmt = line ? 11 : 7; // POSITION_COLOR_NORMAL_LINE_WIDTH : POSITION_TEX_COLOR
         } else {
             fmt = 1;
         }
@@ -1383,7 +1402,7 @@ public final class Mc263IrisBridge {
         float sunAngle, shadowAngle, rainStrength, wetness;
         int eyeBlockX, eyeSkyY, eyeSmoothX, eyeSmoothY, isEyeInWater;
         boolean moddedBiome;
-        float eyeAltitude, blindness, nightVision, darkness, screenBrightness, endFlashIntensity;
+        float eyeAltitude, blindness, nightVision, darkness, darknessLight, screenBrightness, endFlashIntensity;
 
         @Override public float[] gbufferModelView() { return gbufMv; }
         @Override public float[] gbufferModelViewInverse() { return gbufMvInv; }
@@ -1425,7 +1444,7 @@ public final class Mc263IrisBridge {
         @Override public float blindness() { return blindness; }
         @Override public float nightVision() { return nightVision; }
         @Override public float darknessFactor() { return darkness; }
-        @Override public float darknessLightFactor() { return darkness; }
+        @Override public float darknessLightFactor() { return darknessLight; }
         @Override public float screenBrightness() { return screenBrightness; }
         float mood;
         @Override public float playerMood() { return mood; }
