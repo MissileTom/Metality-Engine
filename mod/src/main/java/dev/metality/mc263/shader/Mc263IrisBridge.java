@@ -620,6 +620,8 @@ public final class Mc263IrisBridge {
             nightVision = living.getEffectBlendFactor(MobEffects.NIGHT_VISION, levelRenderState.worldPartialTicks);
             darkness = living.getEffectBlendFactor(MobEffects.DARKNESS, levelRenderState.worldPartialTicks);
         }
+        float[] status = IrisCameraEffects.status(blindness, nightVision, darkness,
+                Minecraft.getInstance().gameRenderer.gameRenderState().lightmapRenderState);
 
         boolean dayPaused = level != null && level.clockManager().getInstance(
                 level.registryAccess().getOrThrow(net.minecraft.world.clock.WorldClocks.OVERWORLD)).isPaused();
@@ -722,6 +724,7 @@ public final class Mc263IrisBridge {
         INPUT_PROVIDER.blindness = blindness;
         INPUT_PROVIDER.nightVision = nightVision;
         INPUT_PROVIDER.darkness = darkness;
+        INPUT_PROVIDER.darknessLight = status[3];
         INPUT_PROVIDER.screenBrightness = screenBrightness;
         INPUT_PROVIDER.mood = playerMood;
         INPUT_PROVIDER.endFlashIntensity = endFlash;
@@ -763,7 +766,7 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_START, fogR, fogG, fogB, fogStart);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_PARAMS, fogEnd, fogDensity, nearPlane, shaderFar);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_VIEW_PARAMS, scaledW, scaledH, screenBrightness, (float) camY);
-        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_STATUS_PARAMS, blindness, nightVision, darkness, darkness);
+        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_STATUS_PARAMS, status[0], status[1], status[2], status[3]);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_LOOK_MOOD, lookX, lookY, lookZ, playerMood);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_EYEPOS_CLOUDH, (float) camX, (float) camY, (float) camZ, cloudH);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_RELEYE_CENTERD, 0.0f, 0.0f, 0.0f, 0.5f);
@@ -1377,7 +1380,7 @@ public final class Mc263IrisBridge {
         float sunAngle, shadowAngle, rainStrength, wetness;
         int eyeBlockX, eyeSkyY, eyeSmoothX, eyeSmoothY, isEyeInWater;
         boolean moddedBiome;
-        float eyeAltitude, blindness, nightVision, darkness, screenBrightness, endFlashIntensity;
+        float eyeAltitude, blindness, nightVision, darkness, darknessLight, screenBrightness, endFlashIntensity;
 
         @Override public float[] gbufferModelView() { return gbufMv; }
         @Override public float[] gbufferModelViewInverse() { return gbufMvInv; }
@@ -1419,7 +1422,7 @@ public final class Mc263IrisBridge {
         @Override public float blindness() { return blindness; }
         @Override public float nightVision() { return nightVision; }
         @Override public float darknessFactor() { return darkness; }
-        @Override public float darknessLightFactor() { return darkness; }
+        @Override public float darknessLightFactor() { return darknessLight; }
         @Override public float screenBrightness() { return screenBrightness; }
         float mood;
         @Override public float playerMood() { return mood; }
