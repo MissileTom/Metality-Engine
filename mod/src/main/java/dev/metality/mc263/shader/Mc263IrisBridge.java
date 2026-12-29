@@ -1282,7 +1282,8 @@ public final class Mc263IrisBridge {
                 fmt = 6; // POSITION_TEX
             }
         } else if (stride0 == 24) {
-            fmt = 7; // POSITION_TEX_COLOR
+            boolean line = attrCount >= 3 && attrs[1].format() == MetalityFFM.VTX_UBYTE4_NORM;
+            fmt = line ? 11 : 7; // POSITION_COLOR_NORMAL_LINE_WIDTH : POSITION_TEX_COLOR
         } else {
             fmt = 1;
         }
