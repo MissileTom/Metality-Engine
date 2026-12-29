@@ -108,7 +108,7 @@ public final class LegacyIrisMetalExecutionTest {
     }
 
     @Test
-    void theOtherDimensionsAreTranslatedBeforeTheFirstVisit() throws Exception {
+    void theOtherDimensionsAreCompiledBeforeTheFirstVisit() throws Exception {
         new MetalRenderPearlBackend(tempDir).loadLibrary();
         var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
         try {
@@ -126,11 +126,13 @@ public final class LegacyIrisMetalExecutionTest {
             manager.loadPack(pack, 64, 64, 1f);
             manager.awaitWarmUp();
             var early = java.util.Set.copyOf(compiler.sources.keySet());
+            int libraries = gpu.sharedLibraryCount();
             for (int dimension : new int[] {-1, 1}) {
                 compiler.sources.clear();
                 manager.selectLegacyDimension(dimension, 64, 64);
                 assertFalse(compiler.sources.isEmpty());
                 assertTrue(early.containsAll(compiler.sources.keySet()), "dimension " + dimension + " was translated on arrival");
+                assertEquals(libraries, gpu.sharedLibraryCount(), "dimension " + dimension + " was compiled by Metal on arrival");
             }
         } finally {
             device.close();

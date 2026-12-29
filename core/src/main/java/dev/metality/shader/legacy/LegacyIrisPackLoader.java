@@ -221,18 +221,24 @@ public final class LegacyIrisPackLoader {
                 spi.transpileLegacyGlslToMsl(label + "_fs", ShaderStage.FRAGMENT, fs.preprocessedGlsl(), solidHsr, false)));
     }
 
-    /** Fills the text and translation caches for a dimension without touching Metal. False once the gate is closed. */
-    public static boolean warmUp(Path pack, Map<String, String> options, int dimension, PreparedPackCache prepared,
-                              GlslSpirvTranspilerSpi spi, WarmUpGate gate) throws IOException {
+    /** Prepares, translates and compiles a dimension's shaders without changing what is drawn. False once the gate is closed. */
+    public static boolean warmUp(MetalGpuDevice gpuDevice, Path pack, Map<String, String> options, int dimension,
+                                 PreparedPackCache prepared, GlslSpirvTranspilerSpi spi, WarmUpGate gate) throws IOException {
         try (ShaderPackArchive archive = ShaderPackArchive.open(pack); PassWorkers one = new PassWorkers(1)) {
             PreparedPack text = prepared.resolve(pack, options, dimension, () -> prepareAll(archive, options, dimension, one));
             for (PreparedPass pass : text.passes()) {
-                boolean translated = gate.run(() -> {
+                var programs = new ArrayList<Translated>();
+                boolean open = gate.run(() -> {
                     PendingPass job = schedule(one, spi, pass);
-                    job.solid.get();
-                    if (job.cutout != null) job.cutout.get();
+                    programs.add(job.solid.get());
+                    if (job.cutout != null) programs.add(job.cutout.get());
                 });
-                if (!translated) return false;
+                // One gate entry for each library, because the first compile of a large shader can take a second.
+                for (Translated program : programs) {
+                    open = open && gate.run(() -> gpuDevice.sharedMslLibrary(pass.spec.name + "_vs", program.vertex.mslSource()))
+                            && gate.run(() -> gpuDevice.sharedMslLibrary(pass.spec.name + "_fs", program.fragment.mslSource()));
+                }
+                if (!open) return false;
             }
             return true;
         }
@@ -551,9 +557,9 @@ public final class LegacyIrisPackLoader {
             var vertMsl = translated.vertex;
             var fragMsl = translated.fragment;
 
-            long vLib = gpuDevice.compileMslLibrary(label + "_vs", vertMsl.mslSource(), true);
+            long vLib = gpuDevice.sharedMslLibrary(label + "_vs", vertMsl.mslSource());
             outLibHandles.add(vLib);
-            long fLib = gpuDevice.compileMslLibrary(label + "_fs", fragMsl.mslSource(), true);
+            long fLib = gpuDevice.sharedMslLibrary(label + "_fs", fragMsl.mslSource());
             outLibHandles.add(fLib);
 
             List<IrisSamplerBinding> samplers = mergeStageSamplers(

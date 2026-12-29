@@ -28,6 +28,7 @@ public final class MetalGpuDevice implements AutoCloseable {
     private MetalityTerrainRenderer terrainRenderer;
     private HardwareRayTracingScene rayTracingScene;
     private volatile GlslSpirvTranspilerSpi glslTranspilerSpi;
+    private final java.util.Map<String, Long> sharedLibraries = new java.util.concurrent.ConcurrentHashMap<>();
 
     private volatile boolean edrEnabled;
     private volatile int maxFramesInFlight = 3;
@@ -179,6 +180,27 @@ public final class MetalGpuDevice implements AutoCloseable {
 
     public long compileMslLibrary(String label, String mslSource, boolean fastMath) {
         return ffm.compileMslLibrary(nativeCtx, label, mslSource, fastMath);
+    }
+
+    /**
+     * Compiles the same fast-math source only once. Libraries live as long as the device, so visiting a
+     * dimension again reuses them. Safe from any thread; a second caller waits for the first.
+     */
+    public long sharedMslLibrary(String label, String mslSource) {
+        return sharedLibraries.computeIfAbsent(sha256(mslSource), hash -> compileMslLibrary(label, mslSource, true));
+    }
+
+    public int sharedLibraryCount() {
+        return sharedLibraries.size();
+    }
+
+    private static String sha256(String text) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(digest.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
     }
 
     public long createRenderPsoEx(
