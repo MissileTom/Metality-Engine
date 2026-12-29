@@ -1,0 +1,10 @@
+{
+	"enabled": false,
+	"noFog": false,
+	"retain_on_state": false,
+	"on_state": false,
+	"brightIntensity": 15,
+	"keyToggle": 71,
+	"keyNoFog": 72,
+	"keyConfig": 74
+}
