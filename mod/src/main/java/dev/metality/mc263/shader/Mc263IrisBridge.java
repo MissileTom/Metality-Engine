@@ -900,6 +900,10 @@ public final class Mc263IrisBridge {
         return DH_PROJ;
     }
 
+    public static boolean farTerrainMoves() {
+        return activeFramePack != null && activeFramePack.movesDhTerrain();
+    }
+
     public static float tickDelta() {
         return Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
     }
@@ -907,13 +911,13 @@ public final class Mc263IrisBridge {
     /**
      * One Distant Horizons buffer with dh_terrain (slot 22) or dh_water (slot 23), into the gbuffers and DH depth.
      * The vertex shader decodes DH's 24-byte vertex (format 15) and adds the LOD's offset from the camera.
-     * Culling, depth test and blending follow Iris's DH pipeline.
+     * Culling, depth test and blending follow Iris's DH pipeline. Ranges are pairs of first quad and quad count.
      */
     public static boolean drawDistantHorizons(int slot, long vertexBuffer, long indexBuffer, boolean indexU16,
-                                              int indexCount, float offX, float offY, float offZ,
+                                              int[] ranges, int rangeCount, float offX, float offY, float offZ,
                                               long blockAtlas) {
         LegacyIrisRuntimePack pack = activeFramePack;
-        if (!mainPassInterceptActive || pack == null || indexCount <= 0) return false;
+        if (!mainPassInterceptActive || pack == null || rangeCount <= 0) return false;
         boolean water = slot == LegacyIrisRuntimePack.SLOT_DH_WATER;
         DRAW_MVP.set(DH_PROJ).mul(GBUF_MV).get(M16_DRAW_MVP);
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV, M16_GBUF_MV);
@@ -933,7 +937,10 @@ public final class Mc263IrisBridge {
                 vertexBuffer, 0L, 0L, 0L, blockAtlas, 0L, 0L, 0L, 0L)) {
             return false;
         }
-        pack.drawIndexed(indexBuffer, 0L, indexCount, indexU16);
+        int quadIndexBytes = 6 * (indexU16 ? Short.BYTES : Integer.BYTES);
+        for (int i = 0; i < rangeCount; ++i) {
+            pack.drawIndexed(indexBuffer, (long) ranges[i * 2] * quadIndexBytes, ranges[i * 2 + 1] * 6, indexU16);
+        }
         return true;
     }
 

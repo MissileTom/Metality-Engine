@@ -78,6 +78,7 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private volatile boolean dhTerrain;
     private volatile boolean dhWater;
+    private boolean dhTerrainMoves;
 
     public LegacyIrisRuntimePack(
             MetalGpuDevice gpuDevice,
@@ -310,7 +311,8 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
     }
 
     /** Called by the loader when Distant Horizons programs were compiled. Turns on the DH depth textures. */
-    void enableDistantHorizons(boolean terrain, boolean water) {
+    void enableDistantHorizons(boolean terrain, boolean water, boolean terrainMoves) {
+        dhTerrainMoves = terrainMoves;
         dhTerrain = terrain;
         dhWater = water;
         if (terrain && nativePackHandle != null && !nativePackHandle.equals(MemorySegment.NULL)) {
@@ -321,6 +323,11 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
     /** The pack has a dh_terrain program, so Distant Horizons terrain can be drawn through it. */
     public boolean hasDhTerrain() {
         return dhTerrain && isReady();
+    }
+
+    /** The pack draws far terrain away from its true place, so what is off screen cannot be told from its position. */
+    public boolean movesDhTerrain() {
+        return dhTerrainMoves;
     }
 
     public boolean hasDhWater() {

@@ -210,6 +210,44 @@ public final class DistantHorizonsLegacyTest {
         }
     }
 
+    /** Far terrain may be skipped by where it is only when the shader is seen to leave it there. */
+    @Test
+    void onlyAShaderThatLeavesFarTerrainInPlaceIsTrusted() throws Exception {
+        String bend = "#ifdef BEND\nposition.y += dot(position.xz, position.xz);\n#endif\n";
+        String place = "gl_Position = dhProjection * gbufferModelView * position;";
+        String jitter = "gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);";
+        assertFalse(moves(bend + place + jitter, false), "Complementary's form, with the bending option off");
+        assertTrue(moves(bend + place + jitter, true), "an option of any name moves the corner");
+        assertTrue(moves("shake(position);" + place, false), "a function may move the corner");
+        assertTrue(moves("shake(position.xyz);" + place, false));
+        assertTrue(moves(place + "gl_Position.y -= 1.0;", false), "moved after it was placed");
+        assertTrue(moves("gl_Position = ftransform();", false), "a form that is not known");
+    }
+
+    private boolean moves(String body, boolean bend) throws Exception {
+        Path shaders = Files.createDirectories(tempDir.resolve("shaders"));
+        Files.writeString(shaders.resolve("dh_terrain.fsh"), "void main() { gl_FragData[0] = vec4(1.0); }");
+        Files.writeString(shaders.resolve("dh_terrain.vsh"), """
+                //#define BEND
+                uniform mat4 dhProjection, gbufferModelView, gbufferModelViewInverse;
+                out vec3 playerPos;
+                vec2 TAAJitter(vec2 coord, float w) { return coord + w * 0.0001; }
+                void shake(inout vec4 p) { p.y += 1.0; }
+                void shake(inout vec3 p) { p.y += 1.0; }
+                void main() {
+                    vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex; // the corner
+                    playerPos = position.xyz;
+                    %s
+                }
+                """.replace("%s", body));
+        DistantHorizonsSupport.setActive(true);
+        try (var archive = ShaderPackArchive.open(tempDir); var workers = new PassWorkers(1)) {
+            return LegacyIrisPackLoader.prepareAll(archive, bend ? Map.of("BEND", "true") : Map.of(), 0, workers)
+                    .passes().stream().filter(p -> p.spec().name().equals("dh_terrain")).findFirst().orElseThrow()
+                    .vsSolid().movesVertices();
+        }
+    }
+
     private static LegacyIrisPackLoader.PreparedPass solidTerrain(ShaderPackArchive archive, PassWorkers workers) {
         return LegacyIrisPackLoader.prepareAll(archive, Map.of(), 0, workers).passes().stream()
                 .filter(p -> p.spec().name().equals("gbuffers_terrain")).findFirst().orElseThrow();

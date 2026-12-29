@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -169,6 +170,9 @@ final class MetalityDhRenderer {
         int slot = opaque ? LegacyIrisRuntimePack.SLOT_DH_TERRAIN : LegacyIrisRuntimePack.SLOT_DH_WATER;
         Vec3 camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
         long atlas = ATLAS.handle();
+        // Water is drawn from both sides, so only solid land can be skipped by direction.
+        var view = opaque && !Mc263IrisBridge.farTerrainMoves()
+                ? new FarTerrainRuns.View(new Matrix4f(Mc263IrisBridge.dhProjection()).mul(Mc263IrisBridge.dhModelView())) : null;
         int draws = 0;
         for (int i = 0; i < containers.size(); ++i) {
             IDhApiTerrainBufferContainer c = containers.get(i);
@@ -190,17 +194,30 @@ final class MetalityDhRenderer {
                     indices = sequential.getBuffer(vb.indexCount());
                     u16 = sequential.type() == IndexType.SHORT;
                 }
-                if (Mc263IrisBridge.drawDistantHorizons(slot, handle(vb.vertices), handle(indices), u16,
-                        vb.indexCount(), ox, oy, oz, atlas)) {
-                    ++draws;
+                int ranges = 1;
+                if (view == null) {
+                    RANGES[0] = 0;
+                    RANGES[1] = vb.vertexCount / 4;
+                } else {
+                    if (RANGES.length < vb.runs.maxRanges() * 2) RANGES = new int[vb.runs.maxRanges() * 2];
+                    ranges = vb.runs.visible(-ox, -oy, -oz, view, RANGES);
+                }
+                if (ranges > 0 && Mc263IrisBridge.drawDistantHorizons(slot, handle(vb.vertices), handle(indices), u16,
+                        RANGES, ranges, ox, oy, oz, atlas)) {
+                    draws += ranges;
                 }
             }
         }
-        DRAW_COUNTS[opaque ? 0 : 1] = draws;
+        // Blocks and plants are two passes over the same land.
+        if (pass == EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO) DRAW_COUNTS[0] += draws;
+        else DRAW_COUNTS[opaque ? 0 : 1] = draws;
     }
 
     /** Draws in the last opaque and water passes, for the frame report. */
     static final int[] DRAW_COUNTS = new int[2];
+
+    /** First quad and quad count of each run to draw, reused by every buffer. */
+    private static int[] RANGES = new int[64];
 
     private static long handle(GpuBuffer buffer) {
         if (!(buffer instanceof MetalPearlBuffer metal)) {
@@ -215,6 +232,7 @@ final class MetalityDhRenderer {
         private GpuBuffer vertices;
         private GpuBuffer indices;
         private int vertexCount;
+        private FarTerrainRuns runs;
 
         VertexBuffer(String name) {
             this.name = name;
@@ -222,6 +240,7 @@ final class MetalityDhRenderer {
 
         @Override
         public void uploadVertexBuffer(ByteBuffer data, int count) {
+            runs = FarTerrainRuns.scan(data, count);
             vertices = upload(vertices, data, GpuBuffer.USAGE_VERTEX);
             vertexCount = count;
         }
@@ -261,6 +280,7 @@ final class MetalityDhRenderer {
                 vertices = null;
                 indices = null;
                 vertexCount = 0;
+                runs = null;
             });
         }
     }

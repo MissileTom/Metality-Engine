@@ -23,3 +23,15 @@ gaps:
     why_deferred: Changing the shipped scope is the maintainer's decision.
     raised: 2026-12-29
     status: open
+  - id: dh-skip-known-form-only
+    standard: diff-matches-design
+    what: Hidden far terrain is skipped only for packs whose dh_terrain vertex shader has Complementary's form. Other packs draw all of it, so they are slower but complete.
+    why_deferred: Complementary is the only pack this build is made for.
+    raised: 2026-12-29
+    status: open
+  - id: dh-small-mac-speed
+    standard: tests-first
+    what: Frame rates with far terrain are measured on an M3 Pro only, not on a MacBook Neo.
+    why_deferred: Needs the Neo itself.
+    raised: 2026-12-29
+    status: open

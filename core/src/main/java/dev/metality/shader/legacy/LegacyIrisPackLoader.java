@@ -341,7 +341,7 @@ public final class LegacyIrisPackLoader {
             int relaxedFp16Total = 0;
             MemorySegment irisPackHandle = MemorySegment.NULL;
             boolean transferred = false;
-            boolean dhTerrainCompiled = false;
+            boolean dhTerrainCompiled = false, dhTerrainMoves = false;
             boolean dhWaterCompiled = false;
 
             try {
@@ -431,8 +431,12 @@ public final class LegacyIrisPackLoader {
                             if (st.success && dhPass) {
                                 inlinedSamplersTotal += st.inlinedSamplers;
                                 relaxedFp16Total += st.relaxedFp16Decorations;
-                                if (spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_DH_TERRAIN) dhTerrainCompiled = true;
-                                else dhWaterCompiled = true;
+                                if (spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_DH_TERRAIN) {
+                                    dhTerrainCompiled = true;
+                                    dhTerrainMoves = pp.vsSolid.movesVertices();
+                                } else {
+                                    dhWaterCompiled = true;
+                                }
                             } else if (dhPass) {
                                 // The rest of the pack still works; Distant Horizons terrain stays off.
                                 LOGGER.error("Distant Horizons program {} failed to compile, so far terrain will not be drawn: {}",
@@ -500,8 +504,9 @@ public final class LegacyIrisPackLoader {
                         )
                         : null;
                 if (runtimePack != null && dhTerrainCompiled) {
-                    runtimePack.enableDistantHorizons(true, dhWaterCompiled);
-                    LOGGER.info("Distant Horizons programs ready: dh_terrain{}", dhWaterCompiled ? ", dh_water" : "");
+                    runtimePack.enableDistantHorizons(true, dhWaterCompiled, dhTerrainMoves);
+                    LOGGER.info("Distant Horizons programs ready: dh_terrain{}{}", dhWaterCompiled ? ", dh_water" : "",
+                            dhTerrainMoves ? ". This pack may move far terrain, so none of it is skipped" : "");
                 }
 
                 LOGGER.info(

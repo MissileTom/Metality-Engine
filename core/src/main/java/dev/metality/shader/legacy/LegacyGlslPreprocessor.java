@@ -48,8 +48,14 @@ public final class LegacyGlslPreprocessor {
             boolean usesDiscard,
             boolean samplesNeighbors,
             ExtractedDirectives directives,
-            List<SamplerBindingSpec> samplerBindings
+            List<SamplerBindingSpec> samplerBindings,
+            /** A far terrain vertex shader that may draw geometry somewhere other than where its data says. */
+            boolean movesVertices
     ) {}
+
+    private static final Pattern COMMENT = Pattern.compile("//[^\\n]*|/\\*.*?\\*/", Pattern.DOTALL);
+    private static final Pattern FAR_POSITION = Pattern.compile(
+            "vec4 (\\w+)=gbufferModelViewInverse\\*gl_ModelViewMatrix\\*gl_Vertex;");
 
     private static final String[] SHADOWABLE_GLSL450_BUILTINS = {
             "tanh", "sinh", "cosh", "asinh", "acosh", "atanh",
@@ -286,8 +292,27 @@ public final class LegacyGlslPreprocessor {
         );
         return new PreprocessResult(
                 normalized, renderTargets, readColortex, readsDepth, usesDiscard,
-                samplesNeighbors, dirs, List.copyOf(samplerBindings)
+                samplesNeighbors, dirs, List.copyOf(samplerBindings),
+                stage == ShaderStage.VERTEX && passKind == PassKind.GBUFFER_DH && !leavesFarTerrainInPlace(pre.activeGlsl())
         );
+    }
+
+    /**
+     * True only for the one form known to be safe, Complementary's: the corner goes to the screen untouched, apart
+     * from the sub-pixel anti-aliasing shift. Anything else counts as moving, which costs speed but never land.
+     */
+    private static boolean leavesFarTerrainInPlace(String glsl) {
+        String code = COMMENT.matcher(glsl).replaceAll(" ").replaceAll("\\s+", " ").replaceAll(" ?([^\\w ]) ?", "$1");
+        Matcher read = FAR_POSITION.matcher(code);
+        if (!read.find()) return false;
+        String corner = read.group(1);
+        String rest = code.substring(read.end());
+        String placed = "gl_Position=dhProjection*gbufferModelView*" + corner + ";";
+        if (!rest.contains(placed)) return false;
+        String others = code.substring(0, read.start()) + rest.replace(placed, "")
+                .replace("gl_Position.xy=TAAJitter(gl_Position.xy,gl_Position.w);", "");
+        String copies = rest.replace(placed, "").replaceAll("\\w+=" + corner + "\\.xyz;", "");
+        return !others.contains("gl_Position") && !Pattern.compile("\\b" + corner + "\\b").matcher(copies).find();
     }
 
     /** Iris offers the shimmer of an enchanted item to packs through these two functions. */
