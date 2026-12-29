@@ -1295,7 +1295,8 @@ public final class LegacyGlslPreprocessor {
     private static String renameShadowedGlsl450Builtins(String source) {
         String out = source;
         for (int i = 0; i < SHADOWABLE_GLSL450_BUILTINS.length; ++i) {
-            if (SHADOWABLE_BUILTIN_DEF_PATTERNS[i].matcher(out).find()) {
+            // The plain search is far cheaper than the pattern, and most shaders define none of these.
+            if (out.contains(SHADOWABLE_GLSL450_BUILTINS[i]) && SHADOWABLE_BUILTIN_DEF_PATTERNS[i].matcher(out).find()) {
                 out = SHADOWABLE_BUILTIN_CALL_PATTERNS[i].matcher(out)
                         .replaceAll("_metality_user_" + SHADOWABLE_GLSL450_BUILTINS[i]);
             }

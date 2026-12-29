@@ -11,6 +11,7 @@ import dev.metality.shader.LiveShaderComposer.ComposerParams;
 import dev.metality.shader.legacy.IrisPropertiesAndOptionParser.IrisPackConfig;
 import dev.metality.shader.legacy.LegacyIrisPackLoader;
 import dev.metality.shader.legacy.LegacyIrisRuntimePack;
+import dev.metality.shader.legacy.PreparedPackCache;
 import dev.metality.shader.legacy.ShaderPackArchive;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
@@ -39,6 +40,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     private volatile List<ShaderPackOption> activeOptions = List.of();
     private volatile List<ShaderPackProfile> activeProfiles = List.of();
 
+    private final PreparedPackCache preparedText = new PreparedPackCache();
     private int legacyDimension;
     private Path lastPackPath;
     private int lastWidth;
@@ -72,6 +74,8 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     ) {
         Map<String, String> requested = optionOverrides == null
                 ? new LinkedHashMap<>() : new LinkedHashMap<>(optionOverrides);
+        // An explicit load or reload always reads the pack again. Only dimension changes reuse text.
+        preparedText.clear();
         ActivePackInfo loaded = loadCandidate(packRootOrZip, screenWidth, screenHeight, internalScale, requested, legacyDimension);
         this.lastPackPath = packRootOrZip;
         this.lastWidth = screenWidth;
@@ -108,7 +112,8 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
         if (ShaderPackArchive.looksLikeLegacyIrisPack(packRootOrZip)) {
             ShaderPackCompatibility.verifyOrThrow(packRootOrZip, ShaderPackFormat.LEGACY_IRIS_GLSL);
             var loaded = LegacyIrisPackLoader.load(
-                    gpuDevice, packRootOrZip, screenWidth, screenHeight, internalScale, requested, dimension
+                    gpuDevice, packRootOrZip, screenWidth, screenHeight, internalScale, requested, dimension,
+                    preparedText
             );
             apertureManager.unloadPack();
             closeActiveLegacyPack();
@@ -138,6 +143,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     public synchronized void unloadPack() {
         apertureManager.unloadPack();
         closeActiveLegacyPack();
+        preparedText.clear();
         this.activeLegacyInfo = null;
         this.activeOptions = List.of();
         this.activeProfiles = List.of();
