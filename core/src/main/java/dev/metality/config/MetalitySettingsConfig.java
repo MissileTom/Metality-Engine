@@ -1,11 +1,13 @@
 package dev.metality.config;
 
+import dev.metality.api.shader.ShaderPackOption;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -162,23 +164,7 @@ public final class MetalitySettingsConfig {
         if (gameDir == null || packKey == null || packKey.isBlank()) {
             return Map.of();
         }
-        Map<String, String> out = new LinkedHashMap<>();
-        if ("ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8".equals(packKey)) {
-            Path sidecar = gameDir.resolve("shaderpacks").resolve(packKey + ".txt");
-            Properties iris = new Properties();
-            try (InputStream input = Files.newInputStream(sidecar, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                iris.load(input);
-            } catch (IOException e) {
-                throw new IllegalArgumentException("Copy the matching Iris settings file alongside " + packKey, e);
-            }
-            if (!"true".equals(iris.getProperty("AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE"))
-                    || !"true".equals(iris.getProperty("AAB_FOR_EUPHORIA_PATCHES_VERSION_1_11_8"))) {
-                throw new IllegalArgumentException("Expected Euphoria Patches 1.11.8 settings for " + packKey);
-            }
-            for (String key : iris.stringPropertyNames()) {
-                out.put(key, iris.getProperty(key).trim());
-            }
-        }
+        Map<String, String> out = loadImportedOverrides(gameDir, packKey);
         Path file = packOverridesFile(gameDir, packKey);
         if (!Files.isRegularFile(file)) {
             return out;
@@ -196,6 +182,47 @@ public final class MetalitySettingsConfig {
             LOGGER.warn("Failed to read shader pack overrides {}: {}", file, ex.getMessage());
         }
         return out;
+    }
+
+    /** Settings imported from Iris. Metality reads this file and never writes to it. */
+    private static Map<String, String> loadImportedOverrides(Path gameDir, String packKey) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if ("ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8".equals(packKey)) {
+            Path sidecar = gameDir.resolve("shaderpacks").resolve(packKey + ".txt");
+            Properties iris = new Properties();
+            try (InputStream input = Files.newInputStream(sidecar, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                iris.load(input);
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Copy the matching Iris settings file alongside " + packKey, e);
+            }
+            if (!"true".equals(iris.getProperty("AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE"))
+                    || !"true".equals(iris.getProperty("AAB_FOR_EUPHORIA_PATCHES_VERSION_1_11_8"))) {
+                throw new IllegalArgumentException("Expected Euphoria Patches 1.11.8 settings for " + packKey);
+            }
+            for (String key : iris.stringPropertyNames()) {
+                out.put(key, iris.getProperty(key).trim());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Saves the player's choices. An option at the pack's default is normally left out, but it has to be
+     * written when the imported Iris file says something else, or that value would return on the next start.
+     */
+    public static void savePackOptions(Path gameDir, String packKey, List<ShaderPackOption> options) {
+        if (gameDir == null || packKey == null || packKey.isBlank()) {
+            return;
+        }
+        Map<String, String> imported = loadImportedOverrides(gameDir, packKey);
+        Map<String, String> chosen = new LinkedHashMap<>();
+        for (ShaderPackOption option : options) {
+            String current = option.currentValue();
+            if (!current.equals(option.defaultValue()) || !current.equals(imported.getOrDefault(option.name(), current))) {
+                chosen.put(option.name(), current);
+            }
+        }
+        savePackOverrides(gameDir, packKey, chosen);
     }
 
     public static void savePackOverrides(Path gameDir, String packKey, Map<String, String> overrides) {

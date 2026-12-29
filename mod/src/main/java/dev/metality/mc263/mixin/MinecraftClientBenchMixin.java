@@ -1,5 +1,6 @@
 package dev.metality.mc263.mixin;
 
+import dev.metality.mc263.bench.MetalityCheck;
 import dev.metality.mc263.bench.MetalityFrameProfiler;
 import dev.metality.mc263.bench.MetalityInGameBenchmark;
 import net.minecraft.client.Minecraft;
@@ -21,6 +22,7 @@ public abstract class MinecraftClientBenchMixin {
 
     @Inject(method = "renderFrame", at = @At("HEAD"))
     private void metality$onRenderFrameBegin(boolean renderLevel, CallbackInfo ci) {
+        MetalityCheck.onFrame((Minecraft) (Object) this);
         if (MetalityFrameProfiler.ENABLED) {
             MetalityFrameProfiler.onRenderFrameBegin();
         }

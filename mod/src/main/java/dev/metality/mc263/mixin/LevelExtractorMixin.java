@@ -6,15 +6,19 @@ import dev.metality.mc263.shader.Mc263ShaderRuntime;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -41,7 +45,13 @@ public abstract class LevelExtractorMixin {
             LevelRenderState levelRenderState,
             CallbackInfo ci
     ) {
-        if ((!Mc263ShaderRuntime.isApertureWorldShaderActive() && !Mc263IrisBridge.isLegacyIrisActive()) || camera == null || camera.isDetached()) {
+        Mc263EntityShadowRecorder.shadowCasters().clear();
+        if (Mc263IrisBridge.isLegacyIrisActive()) {
+            Mc263EntityShadowRecorder.setFirstPersonPlayerState(null);
+            metality$extractShadowCasters(camera, deltaTracker, levelRenderState);
+            return;
+        }
+        if (!Mc263ShaderRuntime.isApertureWorldShaderActive() || camera == null || camera.isDetached()) {
             Mc263EntityShadowRecorder.setFirstPersonPlayerState(null);
             return;
         }
@@ -65,5 +75,31 @@ public abstract class LevelExtractorMixin {
         }
         EntityRenderState fpState = this.extractEntity(camEntity, partialTick);
         Mc263EntityShadowRecorder.setFirstPersonPlayerState(fpState);
+    }
+
+    @Unique
+    private void metality$extractShadowCasters(Camera camera, DeltaTracker deltaTracker, LevelRenderState state) {
+        ClientLevel level = this.minecraft.level;
+        if (camera == null || level == null || !Mc263IrisBridge.hasShadowMap(level)) return;
+        // Iris drops the vanilla round shadows whenever the pack draws a shadow map.
+        for (EntityRenderState visible : state.entityRenderStates) visible.shadowPieces.clear();
+        Vec3 eye = camera.position();
+        for (Entity entity : level.entitiesForRendering()) {
+            boolean spectator = entity instanceof Player player && player.isSpectator();
+            if (!Mc263IrisBridge.castsShadow(entity == this.minecraft.player, spectator, entity.getX() - eye.x,
+                    entity.getY() - eye.y, entity.getZ() - eye.z,
+                    Math.max(entity.getBbWidth(), entity.getBbHeight()))) continue;
+            if (entity.tickCount == 0) {
+                entity.xOld = entity.getX();
+                entity.yOld = entity.getY();
+                entity.zOld = entity.getZ();
+            }
+            float partial = deltaTracker.getGameTimeDeltaPartialTick(!level.tickRateManager().isEntityFrozen(entity));
+            EntityRenderState caster = this.extractEntity(entity, partial);
+            caster.shadowPieces.clear();
+            caster.nameTag = null;
+            caster.scoreText = null;
+            Mc263EntityShadowRecorder.shadowCasters().add(caster);
+        }
     }
 }

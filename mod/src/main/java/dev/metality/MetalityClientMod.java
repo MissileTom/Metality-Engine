@@ -1,8 +1,10 @@
 package dev.metality;
 
 import dev.metality.api.MetalityApi;
+import dev.metality.mc263.bench.MetalityCheck;
 import dev.metality.mc263.glass.ConnectedGlassBlockStateModel;
 import dev.metality.mc263.gui.MetalityKeybinds;
+import dev.metality.mc263.gui.ShaderPackNotice;
 import dev.metality.mc263.world.Mc263ChunkAdapter;
 import net.fabricmc.api.ClientModInitializer;
 import org.slf4j.Logger;
@@ -23,6 +25,8 @@ public final class MetalityClientMod implements ClientModInitializer {
                             + osName + " / " + osArch);
         }
         MetalityKeybinds.register();
+        ShaderPackNotice.register();
+        MetalityCheck.register();
         ConnectedGlassBlockStateModel.registerModelLoadingPlugin();
         if (MetalityApi.isAvailable()) {
             Mc263ChunkAdapter.ensureVanillaPresetsRegistered(MetalityApi.get().materials());

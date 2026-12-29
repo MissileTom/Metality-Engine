@@ -17,6 +17,9 @@ class EntityShadowPipelineFilterTest {
         assertTrue(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/entity_translucent_cull"));
         assertTrue(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/armor_cutout_no_cull"));
         assertTrue(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/item_cutout"));
+        // Since 26.4 the *_glint pipelines draw the enchanted item itself, not only the shine over it.
+        assertTrue(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/entity_solid_glint"));
+        assertTrue(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/armor_cutout_no_cull_glint"));
         assertTrue(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/solid_block"));
         assertTrue(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/banner_pattern"));
 
@@ -24,7 +27,7 @@ class EntityShadowPipelineFilterTest {
         assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/lines"));
         assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/lines_translucent"));
         assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/solid_terrain"));
-        assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/entity_solid_glint"));
+        assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/glint"));
         assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/entity_outline_blit"));
         assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/text"));
         assertFalse(MetalRenderPipeline.isEntityShadowCasterName("minecraft:pipeline/sky"));

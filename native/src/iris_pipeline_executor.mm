@@ -249,6 +249,7 @@ struct MetalityIrisPackImpl {
     id<MTLSamplerState> samp_linear_base = nil;
     id<MTLSamplerState> samp_linear_repeat = nil;
     id<MTLSamplerState> samp_nearest_clamp = nil;
+    id<MTLSamplerState> samp_atlas = nil;
     id<MTLSamplerState> samp_shadow_cmp = nil;
     id<MTLDepthStencilState> dss_cache[16] = {};
 
@@ -670,7 +671,7 @@ void bind_iris_pass_samplers(
             }
             case METALITY_IRIS_SAMP_GTEXTURE: {
                 tex = gtexture ? gtexture : p->fallback_white;
-                samp = gtex_samp ? gtex_samp : p->samp_nearest_clamp;
+                samp = gtex_samp ? gtex_samp : p->samp_atlas;
                 break;
             }
             case METALITY_IRIS_SAMP_LIGHTMAP: {
@@ -938,6 +939,8 @@ MetalityIrisPackHandle metality_iris_pack_create(
         p->samp_linear_clamp = make_samp(MTLSamplerMinMagFilterLinear, MTLSamplerAddressModeClampToEdge, true, MTLCompareFunctionNever);
         p->samp_linear_repeat = make_samp(MTLSamplerMinMagFilterLinear, MTLSamplerAddressModeRepeat, true, MTLCompareFunctionNever);
         p->samp_nearest_clamp = make_samp(MTLSamplerMinMagFilterNearest, MTLSamplerAddressModeClampToEdge, false, MTLCompareFunctionNever);
+        // Iris 1.12.5 creates its atlas sampler without a maximum LOD, which Vulkan maps to blended mip levels.
+        p->samp_atlas = make_samp(MTLSamplerMinMagFilterNearest, MTLSamplerAddressModeClampToEdge, true, MTLCompareFunctionNever);
         p->samp_shadow_cmp = make_samp(MTLSamplerMinMagFilterLinear, MTLSamplerAddressModeClampToEdge, false, MTLCompareFunctionLessEqual);
 
         for (uint32_t dc = 0; dc < 8u; ++dc) {

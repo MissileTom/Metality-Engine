@@ -253,7 +253,7 @@ public final class MetalityShaderPackSettingsScreen extends Screen {
     }
 
     private static Component optionDescription(String name) {
-        return Component.translatableWithFallback("metality.shader_opt." + name + ".desc", "Shader Pack 選項 `" + name + "`");
+        return Component.translatableWithFallback("metality.shader_opt." + name + ".desc", Component.translatable("metality.pack_settings.no_description", name).getString());
     }
 
     private static Component categoryDisplayTitle(String cat) {
@@ -434,7 +434,7 @@ public final class MetalityShaderPackSettingsScreen extends Screen {
                 hit(btnBackRect, mouseX, mouseY), false, true);
 
         String pvTxt = Component.translatable("metality.pack_settings.live_preview").getString()
-                + ": " + (livePreviewDimming ? "開" : "關");
+                + ": " + Component.translatable(livePreviewDimming ? "metality.pack_settings.on" : "metality.pack_settings.off").getString();
         int pvW = Math.max(66, this.font.width(pvTxt) + 14);
         setRect(btnPreviewRect, panelX + panelW - 8 - pvW, hdrY, pvW, 18);
         boolean pvHover = hit(btnPreviewRect, mouseX, mouseY);

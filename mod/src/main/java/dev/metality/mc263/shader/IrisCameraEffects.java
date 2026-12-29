@@ -1,5 +1,7 @@
 package dev.metality.mc263.shader;
 
+import net.minecraft.client.renderer.state.LightmapRenderState;
+
 final class IrisCameraEffects {
     private IrisCameraEffects() {}
 
@@ -27,6 +29,11 @@ final class IrisCameraEffects {
 
     static float fogDensity(int medium, float waterVision) {
         return medium == 1 ? .05f - waterVision * waterVision * .03f : 0f;
+    }
+
+    /** blindness, nightVision, darknessFactor (effect strength) and darknessLightFactor (the pulse). */
+    static float[] status(float blindness, float nightVision, float darkness, LightmapRenderState lightmap) {
+        return new float[]{blindness, nightVision, darkness, lightmap.darknessEffectScale};
     }
 
     static float mood(float current) {

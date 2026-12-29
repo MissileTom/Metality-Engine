@@ -11,6 +11,8 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,6 +39,7 @@ public final class Mc263EntityShadowRecorder {
     private static String firstCapturedPipeline = "";
     private static int drawCount = 0;
     private static EntityRenderState firstPersonPlayerState = null;
+    private static final List<EntityRenderState> SHADOW_CASTERS = new ArrayList<>();
 
     private Mc263EntityShadowRecorder() {}
 
@@ -60,6 +63,11 @@ public final class Mc263EntityShadowRecorder {
 
     public static boolean isShadowCaptureOnly() {
         return shadowCaptureOnly;
+    }
+
+    /** Entities for the legacy pack's shadow map, including ones outside the camera's view. */
+    public static List<EntityRenderState> shadowCasters() {
+        return SHADOW_CASTERS;
     }
 
     public static void setFirstPersonPlayerState(EntityRenderState state) {

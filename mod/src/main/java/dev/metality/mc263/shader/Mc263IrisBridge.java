@@ -194,6 +194,8 @@ public final class Mc263IrisBridge {
     private static volatile long capturedMainColorHandle = 0L;
     private static volatile long capturedMainDepthHandle = 0L;
     private static volatile LegacyIrisRuntimePack activeFramePack = null;
+    /** The pack of the last started frame. Entities are extracted before the next frame activates one. */
+    private static volatile LegacyIrisRuntimePack shadowCasterPack = null;
 
     private static LegacyIrisRuntimePack rejectedSource;
     private static int rejectedDimension;
@@ -259,6 +261,7 @@ public final class Mc263IrisBridge {
         shadowPassActive = false;
         opaqueCompleted = false;
         activeFramePack = null;
+        shadowCasterPack = null;
         hasPrevFrame = false;
         gridDirty = true;
         gridPopulated = false;
@@ -620,6 +623,8 @@ public final class Mc263IrisBridge {
             nightVision = living.getEffectBlendFactor(MobEffects.NIGHT_VISION, levelRenderState.worldPartialTicks);
             darkness = living.getEffectBlendFactor(MobEffects.DARKNESS, levelRenderState.worldPartialTicks);
         }
+        float[] status = IrisCameraEffects.status(blindness, nightVision, darkness,
+                Minecraft.getInstance().gameRenderer.gameRenderState().lightmapRenderState);
 
         boolean dayPaused = level != null && level.clockManager().getInstance(
                 level.registryAccess().getOrThrow(net.minecraft.world.clock.WorldClocks.OVERWORLD)).isPaused();
@@ -722,6 +727,7 @@ public final class Mc263IrisBridge {
         INPUT_PROVIDER.blindness = blindness;
         INPUT_PROVIDER.nightVision = nightVision;
         INPUT_PROVIDER.darkness = darkness;
+        INPUT_PROVIDER.darknessLight = status[3];
         INPUT_PROVIDER.screenBrightness = screenBrightness;
         INPUT_PROVIDER.mood = playerMood;
         INPUT_PROVIDER.endFlashIntensity = endFlash;
@@ -763,7 +769,7 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_START, fogR, fogG, fogB, fogStart);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_FOG_PARAMS, fogEnd, fogDensity, nearPlane, shaderFar);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_VIEW_PARAMS, scaledW, scaledH, screenBrightness, (float) camY);
-        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_STATUS_PARAMS, blindness, nightVision, darkness, darkness);
+        IrisUniformLayout.writeVec4(FRAME_UBO, OFF_STATUS_PARAMS, status[0], status[1], status[2], status[3]);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_LOOK_MOOD, lookX, lookY, lookZ, playerMood);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_EYEPOS_CLOUDH, (float) camX, (float) camY, (float) camZ, cloudH);
         IrisUniformLayout.writeVec4(FRAME_UBO, OFF_RELEYE_CENTERD, 0.0f, 0.0f, 0.0f, 0.5f);
@@ -794,6 +800,7 @@ public final class Mc263IrisBridge {
         if (started) {
             handPass = false;
             activeFramePack = pack;
+            shadowCasterPack = pack;
             mainPassInterceptActive = true;
             opaqueCompleted = false;
         }
@@ -829,6 +836,17 @@ public final class Mc263IrisBridge {
 
     private static int heldId(LegacyIrisRuntimePack pack, ItemStack stack) {
         return pack.config().itemIdMap().getOrDefault(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), -1);
+    }
+
+    /** Arms, maps and shields have their own textures, so only draws from an item or block atlas count. */
+    private static int heldItemId(LegacyIrisRuntimePack pack, MetalPearlTextureView texture) {
+        var player = Minecraft.getInstance().player;
+        if (player == null || texture == null) return 0;
+        var textures = Minecraft.getInstance().getTextureManager();
+        if (texture != textures.getTexture(TextureAtlas.LOCATION_ITEMS).textureView()
+                && texture != textures.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView()) return 0;
+        return IrisHeldItem.forHandDraw(player.getMainHandItem().getItem(), player.getOffhandItem().getItem(),
+                pack.config().itemIdMap(), pack.config().blockIdMap());
     }
 
     private static int emittedLight(ItemStack stack) {
@@ -909,9 +927,7 @@ public final class Mc263IrisBridge {
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_TRANS)
                 || (slot == LegacyIrisRuntimePack.SLOT_ENTITIES_GLOW);
         boolean solidHsr = isSolidTerrain
-                || (!isTranslucent && !isText && !isEntityLike
-                && !pName.contains("cutout") && !pName.contains("particle")
-                && !pName.contains("armor") && !pName.contains("item"));
+                || (!isTranslucent && !isText && !isEntityLike && usesOpaqueProgram(pName));
         int drawBlendMode;
         if (isSolidTerrain) {
             drawBlendMode = MetalityFFM.BLEND_OPAQUE;
@@ -978,7 +994,8 @@ public final class Mc263IrisBridge {
             chunkOffZ += (cz - camIntZ) - camFractZ;
         }
 
-        float alphaTestRef = resolveDrawAlphaRef(pack.config(), pName, isSolidTerrain);
+        float alphaTestRef = resolveDrawAlphaRef(pack.config(), pName, isSolidTerrain,
+                IrisAlphaTest.isSectionCutout(pName, pipeline.packedTerrain()));
         int renderStage = mapPipelineToRenderStage(pName, slot);
 
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV, M16_DRAW_MV);
@@ -990,7 +1007,7 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, 0, packedVtx | glintFlags);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, handPass ? heldItemId(pack, tex0) : 0, packedVtx | glintFlags);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, modR, modG, modB, modA);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
@@ -1029,8 +1046,18 @@ public final class Mc263IrisBridge {
         );
     }
 
-    public static boolean shouldRenderPlayerShadow() {
-        return isShadowPassActive() && activeFramePack.config().shadowPlayer();
+    /** The loaded pack draws a sun or moon shadow map in this dimension. */
+    public static boolean hasShadowMap(ClientLevel level) {
+        LegacyIrisRuntimePack pack = shadowCasterPack;
+        return legacyIrisPackLoaded && pack != null && pack.isReady() && pack.hasShadowShader()
+                && !dimensionIsNonOverworld(level);
+    }
+
+    public static boolean castsShadow(boolean localPlayer, boolean spectator,
+                                      double dx, double dy, double dz, float size) {
+        LegacyIrisRuntimePack pack = shadowCasterPack;
+        return pack != null && IrisShadowCasters.casts(pack.config().shadowEntities(), pack.config().shadowPlayer(),
+                localPlayer, spectator, dx, dy, dz, size, IrisShadowCasters.range(pack.config(), pack.shadowDistance()));
     }
 
     public static boolean prepareAndBeginIrisShadowDraw(
@@ -1047,7 +1074,7 @@ public final class Mc263IrisBridge {
             return false;
         }
         String pName = pipeline.name() != null ? pipeline.name().toLowerCase(Locale.ROOT) : "";
-        boolean isSolidTerrain = pName.contains("solid") && !pName.contains("cutout") && !pName.contains("translucent");
+        boolean isSolidTerrain = pipeline.packedTerrain() && pName.contains("solid") && !pName.contains("cutout") && !pName.contains("translucent");
         int packedVtx = mapVertexFormatMeta(pipeline, vb1 != null);
 
         float chunkOffX = 0.0f, chunkOffY = 0.0f, chunkOffZ = 0.0f;
@@ -1065,8 +1092,8 @@ public final class Mc263IrisBridge {
         System.arraycopy(M16_SHAD_MV, 0, M16_SHADOW_DRAW_MV, 0, 16);
         System.arraycopy(M16_SHAD_MV_INV, 0, M16_SHADOW_DRAW_MV_INV, 0, 16);
         System.arraycopy(M16_SHAD_MVP, 0, M16_SHADOW_DRAW_MVP, 0, 16);
-        if (pName.endsWith("/entity_shadow")) return false;
-        boolean entity = !pipeline.packedTerrain() && pName.contains("entity");
+        if (!pipeline.packedTerrain() && !pipeline.isEntityShadowCaster()) return false;
+        boolean entity = !pipeline.packedTerrain();
         if (entity && dynamicTransforms != null && !dynamicTransforms.isClosed()
                 && dynamicOffset + 64L <= dynamicTransforms.nativeBuffer().sizeBytes()) {
             MemorySegment.copy(dynamicTransforms.nativeBuffer().cpuSegment(), ValueLayout.JAVA_FLOAT,
@@ -1077,7 +1104,9 @@ public final class Mc263IrisBridge {
             if (AUDIT && irisFrameCounter == 960) LOGGER.info("IRIS shadow caster={}", pName);
         }
 
-        float alphaTestRef = isSolidTerrain ? -1.0f : resolveShadowAlphaRef(pack.config());
+        float alphaTestRef = isSolidTerrain ? -1.0f : IrisAlphaTest.cutout(
+                pack.config().alphaTestThresholds(), pack.config().worldPrefix(),
+                IrisAlphaTest.isSectionCutout(pName, pipeline.packedTerrain()), true);
         int cullMode = (isSolidTerrain && pack.config().shadowCullingReversed())
                 ? MetalityFFM.CULL_FRONT
                 : MetalityFFM.CULL_NONE;
@@ -1091,7 +1120,8 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, entity ? 11 : isSolidTerrain ? 8 : 10, 0, 0, packedVtx);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, entity ? 11 : isSolidTerrain ? 8 : 10,
+                entity ? 1 : 0, 0, packedVtx);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, 1.0f, 1.0f, 1.0f, 1.0f);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
@@ -1118,14 +1148,6 @@ public final class Mc263IrisBridge {
         if (pipeline.packedTerrain() && Minecraft.getInstance().options.textureFiltering().get()
                 == net.minecraft.client.TextureFilteringMethod.NONE) return 0L;
         return sampler == null ? 0L : sampler.nativeHandle();
-    }
-
-    private static float resolveShadowAlphaRef(IrisPackConfig cfg) {
-        if (cfg != null) {
-            Float f = cfg.alphaTestThresholds().get("shadow");
-            if (f != null) return f;
-        }
-        return 0.1f;
     }
 
     private static int mapPipelineToRenderStage(String pName, int slot) {
@@ -1159,6 +1181,12 @@ public final class Mc263IrisBridge {
             case LegacyIrisRuntimePack.SLOT_WEATHER -> 21;
             default -> 0;
         };
+    }
+
+    /** False when the program must keep its alpha test, because the opaque variant drops every discard. */
+    static boolean usesOpaqueProgram(String pName) {
+        return !pName.contains("cutout") && !pName.contains("particle")
+                && !pName.contains("armor") && !pName.contains("item") && !pName.contains("crumbling");
     }
 
     private static boolean isGlintOnly(String pName) {
@@ -1306,25 +1334,22 @@ public final class Mc263IrisBridge {
                 fmt = 6; // POSITION_TEX
             }
         } else if (stride0 == 24) {
-            fmt = 7; // POSITION_TEX_COLOR
+            boolean line = attrCount >= 3 && attrs[1].format() == MetalityFFM.VTX_UBYTE4_NORM;
+            fmt = line ? 11 : 7; // POSITION_COLOR_NORMAL_LINE_WIDTH : POSITION_TEX_COLOR
         } else {
             fmt = 1;
         }
         return (fmt & 0xFF) | ((strideWords & 0xFF) << 8) | (isMultidraw ? 0x10000 : 0);
     }
 
-    private static float resolveDrawAlphaRef(IrisPackConfig cfg, String pName, boolean isSolidTerrain) {
+    private static float resolveDrawAlphaRef(IrisPackConfig cfg, String pName, boolean isSolidTerrain,
+                                             boolean section) {
         if (isSolidTerrain) return -1.0f;
         if (pName.contains("text_background")) return -1.0f;
         if (pName.contains("text")) return 0.05f;
         if (pName.contains("cutout") && !pName.contains("entity") && !pName.contains("armor") && !pName.contains("item")) {
-            if (cfg != null) {
-                Float f = cfg.alphaTestThresholds().get("gbuffers_terrain_cutout");
-                if (f != null) return f;
-                f = cfg.alphaTestThresholds().get("gbuffers_terrain");
-                if (f != null) return f;
-            }
-            return 0.1f;
+            return cfg == null ? 0.1f
+                    : IrisAlphaTest.cutout(cfg.alphaTestThresholds(), cfg.worldPrefix(), section, false);
         }
         if (pName.contains("entity") || pName.contains("armor") || pName.contains("item")) {
             if (pName.contains("translucent")) return 0.01f;
@@ -1401,7 +1426,7 @@ public final class Mc263IrisBridge {
         float sunAngle, shadowAngle, rainStrength, wetness;
         int eyeBlockX, eyeSkyY, eyeSmoothX, eyeSmoothY, isEyeInWater;
         boolean moddedBiome;
-        float eyeAltitude, blindness, nightVision, darkness, screenBrightness, endFlashIntensity;
+        float eyeAltitude, blindness, nightVision, darkness, darknessLight, screenBrightness, endFlashIntensity;
 
         @Override public float[] gbufferModelView() { return gbufMv; }
         @Override public float[] gbufferModelViewInverse() { return gbufMvInv; }
@@ -1443,7 +1468,7 @@ public final class Mc263IrisBridge {
         @Override public float blindness() { return blindness; }
         @Override public float nightVision() { return nightVision; }
         @Override public float darknessFactor() { return darkness; }
-        @Override public float darknessLightFactor() { return darkness; }
+        @Override public float darknessLightFactor() { return darknessLight; }
         @Override public float screenBrightness() { return screenBrightness; }
         float mood;
         @Override public float playerMood() { return mood; }

@@ -453,10 +453,15 @@ public final class Mc263ShaderRuntime {
         return msg != null ? msg : "";
     }
 
+    private static String text(String key, Object... values) {
+        Object[] shown = java.util.Arrays.stream(values).map(String::valueOf).toArray();
+        return net.minecraft.network.chat.Component.translatable("metality.message." + key, shown).getString();
+    }
+
     public static PackActionResult applyShaderPackSelection(boolean enabled, Path packPath) {
         Optional<MetalDeviceBackend> backendOpt = MetalDeviceBackend.activeInstance();
         if (backendOpt.isEmpty()) {
-            return new PackActionResult(false, "Metal 裝置後端尚未初始化");
+            return new PackActionResult(false, text("no_backend"));
         }
         MetalDeviceBackend backend = backendOpt.get();
         DefaultMetalityEngine engine = backend.publicEngine();
@@ -476,11 +481,11 @@ public final class Mc263ShaderRuntime {
             engine.nativeRayTracingScene().setEntityShadows(null, 0);
             requestLightmapRefresh();
             syncWorldRenderState(false, false, false);
-            return new PackActionResult(true, "光影已關閉 (原生渲染)");
+            return new PackActionResult(true, text("shaders_off"));
         }
 
         if (!Files.exists(packPath)) {
-            return new PackActionResult(false, "找不到光影包路徑: " + packPath.getFileName());
+            return new PackActionResult(false, text("pack_not_found", packPath.getFileName()));
         }
 
         int[] viewport = resolveViewportSize();
@@ -511,20 +516,20 @@ public final class Mc263ShaderRuntime {
             syncWorldRenderState(apertureActive, suppressWater, disableShade);
             LOGGER.info("[Metality] Switched shader pack to '{}' (format={}, overrides={})",
                     info.packName(), info.format(), overrides.size());
-            return new PackActionResult(true, "已載入光影包: " + info.packName());
+            return new PackActionResult(true, text("pack_loaded", info.packName()));
         } catch (IncompatibleShaderPackException incompat) {
             LOGGER.warn("[Metality] Blocked incompatible shader pack {}: {}", packPath, incompat.getMessage());
             return new PackActionResult(false, incompat.result().detailMessage());
         } catch (Throwable t) {
             LOGGER.error("[Metality] Failed to switch shader pack to {}", packPath, t);
-            return new PackActionResult(false, "載入失敗: " + t.getMessage());
+            return new PackActionResult(false, text("pack_failed", t.getMessage()));
         }
     }
 
     public static PackActionResult toggleShaders() {
         Optional<MetalDeviceBackend> backendOpt = MetalDeviceBackend.activeInstance();
         if (backendOpt.isEmpty()) {
-            return new PackActionResult(false, "Metal 裝置後端尚未初始化");
+            return new PackActionResult(false, text("no_backend"));
         }
         MetalDeviceBackend backend = backendOpt.get();
         DefaultMetalityEngine engine = backend.publicEngine();
@@ -548,7 +553,7 @@ public final class Mc263ShaderRuntime {
             }
         }
         if (target == null) {
-            return new PackActionResult(false, "shaderpacks 資料夾內尚無可用的光影包");
+            return new PackActionResult(false, text("no_packs"));
         }
         return applyShaderPackSelection(true, target);
     }
@@ -556,7 +561,7 @@ public final class Mc263ShaderRuntime {
     public static PackActionResult reloadActiveShaderPack() {
         Optional<MetalDeviceBackend> backendOpt = MetalDeviceBackend.activeInstance();
         if (backendOpt.isEmpty()) {
-            return new PackActionResult(false, "Metal 裝置後端尚未初始化");
+            return new PackActionResult(false, text("no_backend"));
         }
         MetalDeviceBackend backend = backendOpt.get();
         DefaultMetalityEngine engine = backend.publicEngine();
@@ -565,7 +570,7 @@ public final class Mc263ShaderRuntime {
             if (configured != null && backend.settingsConfig().isShadersEnabled()) {
                 return applyShaderPackSelection(true, configured);
             }
-            return new PackActionResult(false, "目前沒有已啟用的光影包可重載");
+            return new PackActionResult(false, text("nothing_to_reload"));
         }
         try {
             ActivePackInfo info = engine.shaders().reloadActivePack();
@@ -577,13 +582,13 @@ public final class Mc263ShaderRuntime {
             boolean suppressWater = apertureActive && backend.settingsConfig().isSuppressVanillaWater();
             boolean disableShade = apertureActive && engine.nativeShaders().isDisableShadeEnabled();
             syncWorldRenderState(apertureActive, suppressWater, disableShade);
-            return new PackActionResult(true, "已重新載入光影包: " + info.packName());
+            return new PackActionResult(true, text("pack_reloaded", info.packName()));
         } catch (IncompatibleShaderPackException incompat) {
             LOGGER.warn("[Metality] Reload blocked for incompatible shader pack: {}", incompat.getMessage());
             return new PackActionResult(false, incompat.result().detailMessage());
         } catch (Throwable t) {
             LOGGER.error("[Metality] Failed to reload active shader pack", t);
-            return new PackActionResult(false, "重載失敗: " + t.getMessage());
+            return new PackActionResult(false, text("reload_failed", t.getMessage()));
         }
     }
 
@@ -640,16 +645,10 @@ public final class Mc263ShaderRuntime {
             return;
         }
         MetalDeviceBackend backend = backendOpt.get();
-        Map<String, String> nonDefaults = new java.util.LinkedHashMap<>();
-        for (ShaderPackOption opt : engine.shaders().activePackOptions()) {
-            if (!opt.currentValue().equals(opt.defaultValue())) {
-                nonDefaults.put(opt.name(), opt.currentValue());
-            }
-        }
-        MetalitySettingsConfig.savePackOverrides(
+        MetalitySettingsConfig.savePackOptions(
                 backend.gameDir(),
                 packKeyFor(backend.gameDir(), packPathOpt.get()),
-                nonDefaults
+                engine.shaders().activePackOptions()
         );
     }
 
