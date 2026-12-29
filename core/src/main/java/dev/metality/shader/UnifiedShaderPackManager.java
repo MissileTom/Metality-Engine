@@ -13,6 +13,7 @@ import dev.metality.shader.legacy.LegacyIrisPackLoader;
 import dev.metality.shader.legacy.LegacyIrisRuntimePack;
 import dev.metality.shader.legacy.PreparedPackCache;
 import dev.metality.shader.legacy.ShaderPackArchive;
+import dev.metality.shader.legacy.WarmUpGate;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,6 +48,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     private final PreparedPackCache preparedText = new PreparedPackCache();
     private int legacyDimension;
     private Thread warmUp;
+    private WarmUpGate warmUpGate;
     private Path lastPackPath;
     private int lastWidth;
     private int lastHeight;
@@ -162,15 +164,17 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     private void startWarmUp() {
         var spi = gpuDevice.glslTranspilerSpi().orElse(null);
         if (spi == null || !spi.supportsConcurrentTranslation()) return;
+        if (Boolean.getBoolean("metality.noDimensionWarmUp")) return;
         Path pack = lastPackPath;
         Map<String, String> options = Map.copyOf(lastOverrides);
         int current = legacyDimension;
+        var gate = new WarmUpGate();
+        warmUpGate = gate;
         warmUp = Thread.ofPlatform().daemon().name("Metality dimension warm-up").priority(Thread.MIN_PRIORITY).unstarted(() -> {
             for (int dimension : new int[] {0, -1, 1}) {
                 if (dimension == current) continue;
                 try {
-                    LegacyIrisPackLoader.warmUp(pack, options, dimension, preparedText, spi,
-                            () -> !Thread.currentThread().isInterrupted());
+                    if (!LegacyIrisPackLoader.warmUp(pack, options, dimension, preparedText, spi, gate)) return;
                 } catch (Exception e) {
                     // The visit itself reports a broken dimension. Nothing incomplete was stored.
                     LOGGER.debug("Warm-up of dimension {} stopped", dimension, e);
@@ -181,7 +185,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     }
 
     private void stopWarmUp() {
-        if (warmUp != null) warmUp.interrupt();
+        if (warmUpGate != null) warmUpGate.close();
     }
 
     public void awaitWarmUp() throws InterruptedException {
@@ -370,11 +374,6 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
     @Override
     public void close() {
         stopWarmUp();
-        try {
-            awaitWarmUp(); // it may be inside the native translator
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
         closeActiveLegacyPack();
         liveComposer.close();
         apertureManager.close();

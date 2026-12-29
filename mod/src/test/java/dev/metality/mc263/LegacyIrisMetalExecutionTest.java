@@ -137,6 +137,29 @@ public final class LegacyIrisMetalExecutionTest {
         }
     }
 
+    @Test
+    void quittingDoesNotWaitForAnotherDimensionsText() throws Exception {
+        new MetalRenderPearlBackend(tempDir).loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        var pack = tempDir.resolve("two-worlds");
+        for (int id : new int[] {-1, 0}) {
+            var world = Files.createDirectories(pack.resolve("shaders/world" + id));
+            Files.writeString(world.resolve("gbuffers_basic.vsh"), "void main() { gl_Position = ftransform(); }");
+            Files.writeString(world.resolve("gbuffers_basic.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
+            Files.writeString(world.resolve("final.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
+        }
+        var manager = device.publicEngine().nativeShaders();
+        var field = manager.getClass().getDeclaredField("preparedText");
+        field.setAccessible(true);
+        Thread quit;
+        // Holding the text cache keeps the background thread inside text preparation for as long as the test wants.
+        synchronized (field.get(manager)) {
+            manager.loadPack(pack, 64, 64, 1f);
+            quit = Thread.ofPlatform().daemon().start(device::close);
+            assertTrue(quit.join(java.time.Duration.ofSeconds(5)), "quitting waited for the background text");
+        }
+    }
+
     private static final class RecordingCompiler implements GlslSpirvTranspilerSpi {
         private final GlslSpirvTranspilerSpi delegate;
         private final boolean concurrent;
