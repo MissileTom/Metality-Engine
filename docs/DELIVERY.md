@@ -15,6 +15,15 @@ Keep the first release small. The deliverable is one Mac Fabric mod for the pinn
 - [ ] Test rollback by closing the candidate and launching the untouched Iris reference with the same local settings and a disposable save. For a candidate update retain its last working JAR and config snapshot. Restore those together and invalidate only that build's caches. Do not restore the game world to roll back a renderer.
 - [ ] Publish a compatibility table with actual test results, open defects and a rollback guide. Mark experimental builds clearly. Only call a build visually equivalent after [all relevant scenes](PARITY.md) pass.
 
+Proven so far for this section, outside the Modrinth App:
+
+- [x] One command builds the `.mrpack` from any commit: `scripts/build-modrinth-pack.sh <commit> <output folder>`. The same commit gives the same bytes. It holds our jar and default settings only; everything else is a pinned official download, checked by size, SHA-1 and SHA-512.
+- [x] An unpacked pack starts, builds the shader pack itself and loads it. If the shader pack is missing, the game says so and keeps running.
+- [x] Video settings and shader files stay the same through a restart, upgrade, downgrade, both jars present, removal and reinstall. Removal drops only Metality's three key bindings from `options.txt`.
+- [x] The [five-minute check](SECOND-PLAYER.md) writes a results file with no personal data.
+
+Still open: the import inside the Modrinth App itself, a real account, and a real MacBook Neo. See [what is known about the Neo](MACBOOK-NEO.md) and [the players' steps](PLAY.md).
+
 ## D2 — Device detection and quality controls (R09)
 
 | Device or choice | First-run policy | Verification |

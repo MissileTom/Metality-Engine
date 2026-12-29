@@ -9,7 +9,7 @@ You need an Apple Silicon Mac, macOS 15 or later, and the Modrinth App with your
 1. In the Modrinth App, open **Settings**, then **Syncing**. If **Sync game settings** is on, turn it off. Otherwise the app would share settings between your old and new profiles.
 2. Click **Create new instance**, choose **Upload a modpack**, and pick the `.mrpack` file you were sent.
 3. A warning says some files are not published on Modrinth. It should list only `metality-mc26.4.1-….jar`. If it lists anything else, choose **Don't install** and tell us. If it lists only that file, choose **Install anyway**. We have not tested the "Sandbox and install" button.
-4. Press **Play**. The first start is slower.
+4. Press **Play**. The first start is slower. If Minecraft shows its welcome screen, click **Continue**.
 
 ## Check it worked
 
