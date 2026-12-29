@@ -160,7 +160,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
         this.activeFormat = ShaderPackFormat.UNKNOWN;
     }
 
-    /** Prepares and translates the other dimensions' shader text on one quiet thread, so the first visit finds it ready. */
+    /** Prepares, translates and compiles the other dimensions' shaders on one quiet thread, so the first visit finds them ready. */
     private void startWarmUp() {
         var spi = gpuDevice.glslTranspilerSpi().orElse(null);
         if (spi == null || !spi.supportsConcurrentTranslation()) return;
@@ -174,7 +174,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
             for (int dimension : new int[] {0, -1, 1}) {
                 if (dimension == current) continue;
                 try {
-                    if (!LegacyIrisPackLoader.warmUp(pack, options, dimension, preparedText, spi, gate)) return;
+                    if (!LegacyIrisPackLoader.warmUp(gpuDevice, pack, options, dimension, preparedText, spi, gate)) return;
                 } catch (Exception e) {
                     // The visit itself reports a broken dimension. Nothing incomplete was stored.
                     LOGGER.debug("Warm-up of dimension {} stopped", dimension, e);
