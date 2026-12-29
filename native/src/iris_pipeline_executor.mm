@@ -1565,7 +1565,7 @@ bool metality_iris_gbuffer_begin_draw(
         uint32_t dw = depth_write ? 1u : 0u;
         [enc setDepthStencilState:pack->dss_cache[dc * 2u + dw]];
         [enc setCullMode:map_iris_cull(cull_mode)];
-        ctx->active_primitive_type = (gbuffer_slot == 16) ? MTLPrimitiveTypeLine : MTLPrimitiveTypeTriangle;
+        ctx->active_primitive_type = MTLPrimitiveTypeTriangle; // Minecraft's wide lines are quads too
         ctx->enc_state.bound_pso = 0;
 
         if (pack->active_frame_ubo) {

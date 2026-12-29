@@ -146,11 +146,11 @@ public final class MetalFormatMapper {
             return MetalityFFM.TOPOLOGY_TRIANGLES;
         }
         return switch (topology) {
-            case LINES, DEBUG_LINES -> MetalityFFM.TOPOLOGY_LINES;
+            case DEBUG_LINES -> MetalityFFM.TOPOLOGY_LINES;
             case DEBUG_LINE_STRIP -> MetalityFFM.TOPOLOGY_LINE_STRIP;
             case POINTS -> MetalityFFM.TOPOLOGY_POINTS;
             case TRIANGLE_STRIP -> MetalityFFM.TOPOLOGY_TRIANGLE_STRIP;
-            case TRIANGLES, TRIANGLE_FAN, QUADS -> MetalityFFM.TOPOLOGY_TRIANGLES;
+            case LINES, TRIANGLES, TRIANGLE_FAN, QUADS -> MetalityFFM.TOPOLOGY_TRIANGLES;
         };
     }
 }
