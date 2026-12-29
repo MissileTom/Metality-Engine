@@ -1053,6 +1053,12 @@ public final class LegacyIrisMetalExecutionTest {
                 assertEquals(1.0f, translucentTerrainRed(device, pack, 0xffffffff, water, glass), 0.02f,
                         "the next frame has the newest numbers");
             }
+            var wetGlass = new short[glass.length];
+            java.util.Arrays.fill(wetGlass, (short) (32008 | 0x8000));
+            assertEquals(1.0f, translucentTerrainRed(device, pack, 0xffe4763f, wetGlass, null), 0.02f,
+                    "water inside another block is water");
+            assertEquals(0.5f, translucentTerrainRed(device, pack, 0xffe4763f, glass, null), 0.02f,
+                    "a tinted block without water keeps its own number");
             // A lead is a strip: with single triangles the lower right half is missing.
             float[] strip = terrainQuadRed(device, pack, 0xffffffff, null, null, true);
             float[] single = terrainQuadRed(device, pack, 0xffffffff, null, null, false);
