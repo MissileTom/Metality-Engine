@@ -1017,6 +1017,183 @@ public final class LegacyIrisMetalExecutionTest {
     }
 
     /**
+     * A Distant Horizons LOD quad, packed as DH 3.5 packs it for Iris, drawn through dh_terrain into the gbuffers
+     * and DH depth. The final pass reads it back the way Unbound does: colour and material from the gbuffers,
+     * distance from dhDepthTex through dhProjectionInverse, and dhDepthTex1 after the opaque snapshot.
+     */
+    @Test
+    void distantHorizonsTerrainDrawsThroughDhTerrainAndItsOwnDepth() throws Exception {
+        float[] drawn = renderDistantHorizonsQuad(false);
+        assertEquals(200f / 255f, drawn[0], 0.01f, "vertex colour, and dhDepthTex1 equals dhDepthTex after the snapshot");
+        assertEquals(13f / 16f, drawn[1], 0.01f, "dhMaterialId is DH_BLOCK_GRASS");
+        assertEquals(12.5f / 16f, drawn[2], 0.01f, "block light 12 reaches the lightmap coordinate as on Iris");
+        assertEquals(0.5f, drawn[3], 0.01f, "the LOD is 500 blocks away by dhDepthTex and dhProjectionInverse");
+
+        // A failed DH pass clears DH depth; the composites then see no far terrain at all.
+        float[] cleared = renderDistantHorizonsQuad(true);
+        assertTrue(cleared[3] > 1.9f, "cleared DH depth reads as the DH far plane, got " + cleared[3]);
+    }
+
+    @Test
+    void aPackWithoutDhTerrainRefusesDistantHorizonsDraws() throws Exception {
+        var shaders = Files.createDirectories(tempDir.resolve("nodh/shaders"));
+        Files.writeString(shaders.resolve("gbuffers_basic.vsh"), "void main() { gl_Position = ftransform(); }");
+        Files.writeString(shaders.resolve("gbuffers_basic.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
+        Files.writeString(shaders.resolve("final.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
+        dev.metality.shader.legacy.DistantHorizonsSupport.setActive(true);
+        new MetalRenderPearlBackend(tempDir).loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        try (var arena = Arena.ofConfined()) {
+            var gpu = device.metalDevice();
+            device.publicEngine().shaders().loadPack(tempDir.resolve("nodh"), 32, 32, 1.0f);
+            var pack = device.publicEngine().activeLegacyPack();
+            assertNotNull(pack);
+            assertFalse(pack.hasDhTerrain());
+            var frame = arena.allocate(2192L, 16L);
+            var draw = arena.allocate(512L, 16L);
+            populateTestUniforms(frame, draw, 32, 32);
+            gpu.beginFrame();
+            pack.frameBegin(MemorySegment.NULL, 32, 32, frame);
+            assertFalse(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_DH_TERRAIN, MetalityFFM.DEPTH_GREATER, true,
+                    MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
+                    "no dh_terrain means no DH draw, never a fallback program");
+            assertTrue(gpu.waitFrameComplete(gpu.endFrame(false), 5000L));
+        } finally {
+            dev.metality.shader.legacy.DistantHorizonsSupport.setActive(false);
+            device.close();
+        }
+    }
+
+    /** Returns final's centre pixel: (colour red gated on dhDepthTex1, material / 16, light x, view distance / 1000). */
+    private float[] renderDistantHorizonsQuad(boolean clearAfterDraw) throws Exception {
+        String name = clearAfterDraw ? "dh-cleared" : "dh";
+        var shaders = Files.createDirectories(tempDir.resolve(name + "/shaders"));
+        Files.writeString(shaders.resolve("gbuffers_basic.vsh"), "void main() { gl_Position = ftransform(); }");
+        Files.writeString(shaders.resolve("gbuffers_basic.fsh"), "void main() { gl_FragColor = vec4(1.0); }");
+        Files.writeString(shaders.resolve("dh_terrain.vsh"), """
+                uniform mat4 dhProjection;
+                uniform mat4 gbufferModelView;
+                flat out int mat;
+                out vec2 lm;
+                out vec4 col;
+                void main() {
+                    mat = dhMaterialId;
+                    lm = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+                    col = gl_Color;
+                    gl_Position = dhProjection * gbufferModelView * gl_Vertex;
+                }
+                """);
+        Files.writeString(shaders.resolve("dh_terrain.fsh"), """
+                flat in int mat;
+                in vec2 lm;
+                in vec4 col;
+                void main() {
+                    /* DRAWBUFFERS:01 */
+                    gl_FragData[0] = vec4(col.rgb, 1.0);
+                    gl_FragData[1] = vec4(float(mat) / 16.0, lm, 1.0);
+                }
+                """);
+        Files.writeString(shaders.resolve("final.fsh"), """
+                uniform sampler2D colortex0;
+                uniform sampler2D colortex1;
+                uniform sampler2D dhDepthTex;
+                uniform sampler2D dhDepthTex1;
+                uniform mat4 dhProjectionInverse;
+                uniform float viewWidth;
+                uniform float viewHeight;
+                void main() {
+                    vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
+                    float d = texture2D(dhDepthTex, uv).r;
+                    float d1 = texture2D(dhDepthTex1, uv).r;
+                    vec4 view = dhProjectionInverse * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+                    float red = abs(d - d1) < 1e-5 ? texture2D(colortex0, uv).r : 0.0;
+                    vec4 data = texture2D(colortex1, uv);
+                    gl_FragColor = vec4(red, data.r, data.g, (-view.z / view.w) / 1000.0);
+                }
+                """);
+        dev.metality.shader.legacy.DistantHorizonsSupport.setActive(true);
+        new MetalRenderPearlBackend(tempDir).loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        try {
+            final int w = 64, h = 64;
+            var gpu = device.metalDevice();
+            var ffm = gpu.ffm();
+            device.publicEngine().shaders().loadPack(tempDir.resolve(name), w, h, 1.0f);
+            var pack = device.publicEngine().activeLegacyPack();
+            assertNotNull(pack);
+            assertEquals(0, pack.failedPasses(), pack.passCompileErrors().toString());
+            assertTrue(pack.hasDhTerrain(), "dh_terrain compiled and DH depth is on");
+            int usage = MetalityFFM.TEX_USAGE_RENDER_TARGET | MetalityFFM.TEX_USAGE_SAMPLED;
+            try (var color = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_RGBA16_FLOAT, usage);
+                 var depth = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_DEPTH32_FLOAT, usage);
+                 var quad = createDistantHorizonsQuad(gpu);
+                 var indices = createQuadIndexBuffer(gpu);
+                 var readback = gpu.createBuffer((long) w * h * 8L, false);
+                 var arena = Arena.ofConfined()) {
+                var frame = arena.allocate(2192L, 16L);
+                var draw = arena.allocate(512L, 16L);
+                populateTestUniforms(frame, draw, w, h);
+                // Camera looking down -Z; DH planes as Iris computes them for a 1,000 block LOD distance.
+                float[] m16 = new float[16];
+                Matrix4f identity = new Matrix4f();
+                IrisUniformLayout.writeMat4(frame, 0, identity.get(m16));
+                IrisUniformLayout.writeMat4(frame, 64, identity.get(m16));
+                float near = 16f, far = 2000f;
+                IrisUniformLayout.writeVec4(frame, IrisUniformLayout.OFF_DH_PLANES, near, far, 1024f, near);
+                IrisUniformLayout.writeVec4(frame, IrisUniformLayout.OFF_DH_PREVIOUS_FAR, far, 0f, 0f, 0f);
+                Matrix4f dhProj = new Matrix4f().perspective((float) Math.toRadians(70.0), (float) w / h, near, far);
+                IrisUniformLayout.writeMat4(draw, 0, identity.get(m16));
+                IrisUniformLayout.writeMat4(draw, 64, dhProj.get(m16));
+                IrisUniformLayout.writeMat4(draw, 128, dhProj.get(m16));
+                // modelOffset: the LOD corner relative to the camera.
+                IrisUniformLayout.writeVec4(draw, 464, -1000f, -1000f, -500f, -1f);
+                IrisUniformLayout.writeIvec4(draw, 480, 8, 0, 0, Mc263IrisBridge.DH_VERTEX_FORMAT);
+                gpu.beginFrame();
+                pack.frameBegin(MemorySegment.NULL, w, h, frame);
+                assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_DH_TERRAIN, MetalityFFM.DEPTH_GREATER, true,
+                        MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw,
+                        quad.handle(), 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
+                pack.drawIndexed(indices.handle(), 0L, 6, false);
+                pack.dhSnapshotOpaque();
+                if (clearAfterDraw) pack.dhClearDepth();
+                pack.executeDeferred();
+                pack.executeCompositeAndFinal(color.handle(), depth.handle());
+                ffm.cmdCopyTextureToBuffer(gpu.nativeContext(), color.handle(), readback.handle(), 0L, w * 8, w, h);
+                assertTrue(gpu.waitFrameComplete(gpu.endFrame(false), 5000L));
+                long base = ((h / 2L) * w + w / 2) * 8L;
+                float[] out = new float[4];
+                for (int c = 0; c < 4; ++c) {
+                    out[c] = Float.float16ToFloat(readback.cpuSegment().get(ValueLayout.JAVA_SHORT, base + 2L * c));
+                }
+                return out;
+            }
+        } finally {
+            dev.metality.shader.legacy.DistantHorizonsSupport.setActive(false);
+            device.close();
+        }
+    }
+
+    /**
+     * Four DH 3.5 vertices in POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET: 16-bit x, y, z and meta
+     * (light 0xC3 = block 12, sky 3), RGBA8 colour, then material 13 (grass) with normal index 1, zero offsets.
+     */
+    private static MetalGpuBuffer createDistantHorizonsQuad(MetalGpuDevice gpu) {
+        MetalGpuBuffer buf = gpu.createBuffer(4L * 24L, true);
+        ByteBuffer bb = ByteBuffer.allocateDirect(4 * 24).order(ByteOrder.LITTLE_ENDIAN);
+        int[][] pos = {{400, 400}, {400, 1600}, {1600, 1600}, {1600, 400}};
+        for (int[] p : pos) {
+            bb.putShort((short) p[0]).putShort((short) p[1]).putShort((short) 0).putShort((short) 0x00C3);
+            bb.put((byte) 200).put((byte) 100).put((byte) 50).put((byte) 255);
+            bb.put((byte) 13).put((byte) 1).put((byte) 0).put((byte) 0);
+            bb.putInt(0);
+            bb.putInt(0);
+        }
+        bb.flip();
+        buf.writeBytes(bb, 0L);
+        return buf;
+    }
+
+    /**
      * Only a tinted surface may stand in for water when a block's number is unknown. Glass has no tint.
      * New numbers must not reach a frame that is already being drawn.
      */

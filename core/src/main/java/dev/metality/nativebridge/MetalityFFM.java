@@ -58,6 +58,7 @@ public final class MetalityFFM {
     public static final int IRIS_SAMP_OVERLAY     = 7;
     public static final int IRIS_SAMP_SPECULAR    = 8;
     public static final int IRIS_SAMP_CUSTOM      = 9;
+    public static final int IRIS_SAMP_DHDEPTH     = 10;
 
     public static final int TEX_USAGE_SAMPLED       = 1 << 0;
     public static final int TEX_USAGE_RENDER_TARGET = 1 << 1;
@@ -735,6 +736,9 @@ public final class MetalityFFM {
     private final MethodHandle irisShadowBeginDraw;
     private final MethodHandle irisShadowSnapshotOpaque;
     private final MethodHandle irisShadowEnd;
+    private final MethodHandle irisDhSetActive;
+    private final MethodHandle irisDhSnapshotOpaque;
+    private final MethodHandle irisDhClearDepth;
     private final MethodHandle irisFrameBegin;
     private final MethodHandle irisGbufferBeginDraw;
     private final MethodHandle irisExecuteDeferred;
@@ -1064,6 +1068,12 @@ public final class MetalityFFM {
         this.irisShadowSnapshotOpaque = downcall(linker, lookup, "metality_iris_shadow_snapshot_opaque",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.irisShadowEnd = downcall(linker, lookup, "metality_iris_shadow_end",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.irisDhSetActive = downcall(linker, lookup, "metality_iris_dh_set_active",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_BOOLEAN));
+        this.irisDhSnapshotOpaque = downcall(linker, lookup, "metality_iris_dh_snapshot_opaque",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.irisDhClearDepth = downcall(linker, lookup, "metality_iris_dh_clear_depth",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.irisFrameBegin = downcall(linker, lookup, "metality_iris_frame_begin",
                 FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
@@ -2654,6 +2664,30 @@ public final class MetalityFFM {
             irisShadowEnd.invokeExact(ctx, pack);
         } catch (Throwable t) {
             throw new RuntimeException("Failed in metality_iris_shadow_end", t);
+        }
+    }
+
+    public void irisDhSetActive(MemorySegment pack, boolean active) {
+        try {
+            irisDhSetActive.invokeExact(pack, active);
+        } catch (Throwable t) {
+            throw new RuntimeException("Failed in metality_iris_dh_set_active", t);
+        }
+    }
+
+    public void irisDhSnapshotOpaque(MemorySegment ctx, MemorySegment pack) {
+        try {
+            irisDhSnapshotOpaque.invokeExact(ctx, pack);
+        } catch (Throwable t) {
+            throw new RuntimeException("Failed in metality_iris_dh_snapshot_opaque", t);
+        }
+    }
+
+    public void irisDhClearDepth(MemorySegment ctx, MemorySegment pack) {
+        try {
+            irisDhClearDepth.invokeExact(ctx, pack);
+        } catch (Throwable t) {
+            throw new RuntimeException("Failed in metality_iris_dh_clear_depth", t);
         }
     }
 

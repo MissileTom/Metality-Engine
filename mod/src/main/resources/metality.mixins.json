@@ -8,6 +8,7 @@
     "PreferredGraphicsApiMixin",
     "OptionsWriterMixin",
     "ParticleRainTintMixin",
+    "DhChatMixin",
     "MinecraftClientBenchMixin",
     "UberGpuBufferMixin",
     "SectionCompilerMixin",

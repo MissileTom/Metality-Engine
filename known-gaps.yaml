@@ -1,0 +1,31 @@
+gaps:
+  - id: dh-textured-lods
+    standard: diff-matches-design
+    what: DISTANT_HORIZONS_TEXTURES is not defined and DH's block texture atlas is a no-op, so Unbound shades far terrain with its noise path instead of Iris's textured LODs.
+    why_deferred: Needs a Metal texture behind IDhApiBlockTextureAtlas and the dh_sampleTexture helpers; first cut proves untextured LODs.
+    raised: 2026-12-29
+    status: open
+  - id: dh-generic-objects
+    standard: diff-matches-design
+    what: DH generic objects (DH clouds, beacon beams) are accepted but not drawn.
+    why_deferred: Iris draws them with the pack's generic program; not needed for terrain.
+    raised: 2026-12-29
+    status: open
+  - id: dh-shadows
+    standard: diff-matches-design
+    what: LODs cast no shadows. Unbound ships no dh_shadow program, so Iris draws none either for this pack.
+    why_deferred: Matches Iris for Unbound r5.10.1.
+    raised: 2026-12-29
+    status: open
+  - id: dh-in-game-proof
+    standard: tests-first
+    what: The DH path is proven by unit and Metal execution tests only. No in-game run against the paired Pumpkin server, no Iris comparison, no culling/winding check on real DH geometry.
+    why_deferred: Disk below 8 GB stopped the local server build; Tom then stopped server builds and game launches for this session.
+    raised: 2026-12-29
+    status: open
+  - id: dh-docs
+    standard: nothing-lost
+    what: docs/UNBOUND.md item 9 and requirement R08 still say Distant Horizons is unsupported and must not ship.
+    why_deferred: Changing the shipped scope is Tom's decision; flagged to Codex for integration.
+    raised: 2026-12-29
+    status: open

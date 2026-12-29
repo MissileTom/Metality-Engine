@@ -331,6 +331,8 @@ public final class LegacyIrisPackLoader {
             int relaxedFp16Total = 0;
             MemorySegment irisPackHandle = MemorySegment.NULL;
             boolean transferred = false;
+            boolean dhTerrainCompiled = false;
+            boolean dhWaterCompiled = false;
 
             try {
                 int shadowtexId = ffm.graphDeclareTexture(graph, "shadowtex0", MetalityFFM.FORMAT_DEPTH32_FLOAT, shadowRes, shadowRes, true);
@@ -415,7 +417,17 @@ public final class LegacyIrisPackLoader {
                                     flipMask, job.solidHsr, uploadedStageTexKeys,
                                     compiledHandles, passErrors
                             );
-                            if (st.success) {
+                            boolean dhPass = spec.passKind == PassKind.GBUFFER_DH;
+                            if (st.success && dhPass) {
+                                inlinedSamplersTotal += st.inlinedSamplers;
+                                relaxedFp16Total += st.relaxedFp16Decorations;
+                                if (spec.gbufferSlot == LegacyIrisRuntimePack.SLOT_DH_TERRAIN) dhTerrainCompiled = true;
+                                else dhWaterCompiled = true;
+                            } else if (dhPass) {
+                                // The rest of the pack still works; Distant Horizons terrain stays off.
+                                LOGGER.error("Distant Horizons program {} failed to compile, so far terrain will not be drawn: {}",
+                                        spec.name, passErrors.isEmpty() ? "no diagnostic" : passErrors.get(passErrors.size() - 1));
+                            } else if (st.success) {
                                 inlinedSamplersTotal += st.inlinedSamplers;
                                 relaxedFp16Total += st.relaxedFp16Decorations;
                                 switch (spec.stageKind) {
@@ -477,6 +489,10 @@ public final class LegacyIrisPackLoader {
                                 failedCount, inlinedSamplersTotal, relaxedFp16Total, passErrors
                         )
                         : null;
+                if (runtimePack != null && dhTerrainCompiled) {
+                    runtimePack.enableDistantHorizons(true, dhWaterCompiled);
+                    LOGGER.info("Distant Horizons programs ready: dh_terrain{}", dhWaterCompiled ? ", dh_water" : "");
+                }
 
                 LOGGER.info(
                         "Loaded legacy Iris pack '{}': passes={} (shadow={}, gbuf={}, def={}, comp={}, final={}, failed={}), inlinedSamplers={}, fp16Ops={}",
@@ -634,6 +650,9 @@ public final class LegacyIrisPackLoader {
         }
         if (n.startsWith("depthtex")) {
             return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_DEPTHTEX, parseTrailingInt(n, "depthtex", 0), flags, null);
+        }
+        if (n.startsWith("dhDepthTex")) {
+            return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_DHDEPTH, parseTrailingInt(n, "dhDepthTex", 0), flags, null);
         }
         if (n.startsWith("shadowtex")) {
             return new IrisSamplerBinding(s.slot(), MetalityFFM.IRIS_SAMP_SHADOWTEX, parseTrailingInt(n, "shadowtex", 0), flags, null);
@@ -908,7 +927,7 @@ public final class LegacyIrisPackLoader {
         }
     }
 
-    private static List<ProgramPassSpec> discoverOrderedPasses(
+    static List<ProgramPassSpec> discoverOrderedPasses(
             ShaderPackArchive archive,
             IrisPropertiesAndOptionParser.IrisPackConfig cfg
     ) {
@@ -937,6 +956,21 @@ public final class LegacyIrisPackLoader {
                         findShaderFile(archive, cfg, prog + ".vsh").orElse(null), fsh.get()
                 ));
             }
+        }
+
+        // Iris compiles dh_* only while Distant Horizons renders, and treats a pack without dh_terrain as incompatible.
+        if (DistantHorizonsSupport.active() && isProgramEnabled(cfg, "dh_terrain")) {
+            findShaderFile(archive, cfg, "dh_terrain.fsh").ifPresent(fsh -> {
+                out.add(new ProgramPassSpec("dh_terrain", MetalityFFM.IRIS_STAGE_GBUFFER,
+                        LegacyIrisRuntimePack.SLOT_DH_TERRAIN, PassKind.GBUFFER_DH,
+                        findShaderFile(archive, cfg, "dh_terrain.vsh").orElse(null), fsh));
+                if (isProgramEnabled(cfg, "dh_water")) {
+                    findShaderFile(archive, cfg, "dh_water.fsh").ifPresent(wfsh -> out.add(new ProgramPassSpec(
+                            "dh_water", MetalityFFM.IRIS_STAGE_GBUFFER,
+                            LegacyIrisRuntimePack.SLOT_DH_WATER, PassKind.GBUFFER_DH,
+                            findShaderFile(archive, cfg, "dh_water.vsh").orElse(null), wfsh)));
+                }
+            });
         }
 
         addNumberedPasses(archive, cfg, "deferred", MetalityFFM.IRIS_STAGE_DEFERRED, out);
@@ -979,6 +1013,8 @@ public final class LegacyIrisPackLoader {
     }
 
     private static boolean isTerrainOrAlphaTestedGbuffer(String progName, int slot) {
+        // Iris compiles dh_terrain and dh_water once; they discard for themselves.
+        if (slot == LegacyIrisRuntimePack.SLOT_DH_TERRAIN || slot == LegacyIrisRuntimePack.SLOT_DH_WATER) return false;
         return slot == LegacyIrisRuntimePack.SLOT_TERRAIN
                 || slot == LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID
                 || slot == LegacyIrisRuntimePack.SLOT_TERRAIN_CUTOUT

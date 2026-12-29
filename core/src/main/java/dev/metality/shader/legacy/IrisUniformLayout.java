@@ -152,6 +152,16 @@ public final class IrisUniformLayout {
             Map.entry("endFlashIntensity", "(_m_extraFloat0.x)"),
             Map.entry("endFlashPosition", "(_m_reservedMat0[0].xyz)"),
             Map.entry("previousEndFlashIntensity", "(_m_reservedMat0[0].w)"),
+            // Distant Horizons (Iris DHCompat): reservedMat0[1] = near, far, render distance, previous near;
+            // [2].x = previous far. Projections are gbufferProjection with DH near and far, in the same GL form.
+            Map.entry("dhNearPlane", "(_m_reservedMat0[1].x)"),
+            Map.entry("dhFarPlane", "(_m_reservedMat0[1].y)"),
+            Map.entry("dhRenderDistance", "int(_m_reservedMat0[1].z)"),
+            Map.entry("dhProjection", dhProjection("_m_gbufferProjection", "_m_reservedMat0[1].x", "_m_reservedMat0[1].y")),
+            Map.entry("dhPreviousProjection", dhProjection("_m_gbufferPreviousProjection",
+                    "_m_reservedMat0[1].w", "_m_reservedMat0[2].x")),
+            Map.entry("dhProjectionInverse", dhProjectionInverse("_m_gbufferProjectionInverse",
+                    "_m_reservedMat0[1].x", "_m_reservedMat0[1].y")),
             Map.entry("atlasSize", "ivec2(int(_m_extraFloat0.z), int(_m_extraFloat0.w))"),
             Map.entry("worldTime", "(_m_int0.x)"),
             Map.entry("worldDay", "(_m_int0.y)"),
@@ -195,7 +205,30 @@ public final class IrisUniformLayout {
             Map.entry("isFirstPerson", "((_m_camInt.w & " + DETACHED + ") == 0)")
     );
 
+    /** Frame-block byte offset of reservedMat0[1] (DH near, far, distance, previous near) and [2] (previous far). */
+    public static final long OFF_DH_PLANES = 720L;
+    public static final long OFF_DH_PREVIOUS_FAR = 736L;
+
     private IrisUniformLayout() {}
+
+    /** A GL perspective with the near and far planes replaced: m22 = -(f+n)/(f-n), m32 = -2fn/(f-n). */
+    private static String dhProjection(String base, String near, String far) {
+        String a = "(-(" + far + " + " + near + ") / (" + far + " - " + near + "))";
+        String b = "(-2.0 * " + far + " * " + near + " / (" + far + " - " + near + "))";
+        return "mat4(" + base + "[0], " + base + "[1], vec4(" + base + "[2].xy, " + a + ", " + base + "[2].w), "
+                + "vec4(" + base + "[3].xy, " + b + ", " + base + "[3].w))";
+    }
+
+    /**
+     * The inverse of {@link #dhProjection}, built from the base inverse rather than inverse(): x and y keep the
+     * base inverse, while z and w take column 2 = (0, 0, 0, 1/B) and column 3 = (., ., -1, A/B).
+     */
+    private static String dhProjectionInverse(String baseInverse, String near, String far) {
+        String a = "(-(" + far + " + " + near + ") / (" + far + " - " + near + "))";
+        String b = "(-2.0 * " + far + " * " + near + " / (" + far + " - " + near + "))";
+        return "mat4(" + baseInverse + "[0], " + baseInverse + "[1], vec4(0.0, 0.0, 0.0, 1.0 / " + b + "), "
+                + "vec4(" + baseInverse + "[3].xy, -1.0, " + a + " / " + b + "))";
+    }
 
     public static String standardUniformMacro(String name) {
         if ("atlasSize".equals(name)) {

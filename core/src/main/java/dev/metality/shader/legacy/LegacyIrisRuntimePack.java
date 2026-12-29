@@ -37,6 +37,9 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
     public static final int SLOT_ENTITIES_GLOW  = 19;
     public static final int SLOT_ENTITIES_TRANS = 20;
     public static final int SLOT_BLOCK_TRANS    = 21;
+    // Distant Horizons programs. They draw with their own depth and have no fallback.
+    public static final int SLOT_DH_TERRAIN     = 22;
+    public static final int SLOT_DH_WATER       = 23;
 
     private final MetalGpuDevice gpuDevice;
     private final MemorySegment nativePackHandle;
@@ -73,6 +76,8 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
 
     public int aquaticPlantId() { return aquaticPlantId; }
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private volatile boolean dhTerrain;
+    private volatile boolean dhWater;
 
     public LegacyIrisRuntimePack(
             MetalGpuDevice gpuDevice,
@@ -302,6 +307,43 @@ public final class LegacyIrisRuntimePack implements AutoCloseable {
     public void shadowEnd() {
         if (closed.get() || !isReady()) return;
         gpuDevice.ffm().irisShadowEnd(gpuDevice.nativeContext(), nativePackHandle);
+    }
+
+    /** Called by the loader when Distant Horizons programs were compiled. Turns on the DH depth textures. */
+    void enableDistantHorizons(boolean terrain, boolean water) {
+        dhTerrain = terrain;
+        dhWater = water;
+        if (terrain && nativePackHandle != null && !nativePackHandle.equals(MemorySegment.NULL)) {
+            gpuDevice.ffm().irisDhSetActive(nativePackHandle, true);
+        }
+    }
+
+    /** The pack has a dh_terrain program, so Distant Horizons terrain can be drawn through it. */
+    public boolean hasDhTerrain() {
+        return dhTerrain && isReady();
+    }
+
+    public boolean hasDhWater() {
+        return dhWater && isReady();
+    }
+
+    /** Freezes the opaque Distant Horizons depth as dhDepthTex1. */
+    public void dhSnapshotOpaque() {
+        if (closed.get() || !isReady() || !dhTerrain) return;
+        gpuDevice.ffm().irisDhSnapshotOpaque(gpuDevice.nativeContext(), nativePackHandle);
+    }
+
+    /** Resets Distant Horizons depth to the far plane after a failed DH pass, so composites ignore its colours. */
+    public void dhClearDepth() {
+        if (closed.get() || !isReady() || !dhTerrain) return;
+        gpuDevice.ffm().irisDhClearDepth(gpuDevice.nativeContext(), nativePackHandle);
+    }
+
+    /** Issues an indexed draw into the encoder the last gbufferBeginDraw opened. */
+    public void drawIndexed(long indexBuffer, long indexByteOffset, int indexCount, boolean indexIsU16) {
+        if (closed.get() || !isReady()) return;
+        gpuDevice.ffm().cmdDrawIndexedInstanced(gpuDevice.nativeContext(), indexBuffer, indexByteOffset,
+                indexCount, indexIsU16, 1, 0, 0);
     }
 
     public boolean executeCompositeAndFinal(long inoutMainColorHandle, long optMainDepthHandle) {

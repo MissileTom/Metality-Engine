@@ -22,7 +22,9 @@ public final class PreparedPackCache {
     /** Files are compared by path, size and time, so an edited pack is read again. */
     private record Stamp(long size, long modifiedNs) {}
 
-    private record Key(Path pack, Map<String, String> options, int dimension, Map<String, Stamp> files) {}
+    /** Distant Horizons changes macros and programs, so text prepared with it on is a different entry. */
+    private record Key(Path pack, Map<String, String> options, int dimension, boolean distantHorizons,
+                       Map<String, Stamp> files) {}
 
     private static final int DIMENSIONS = 3;
     private final LinkedHashMap<Key, PreparedPack> entries = new LinkedHashMap<>(8, .75f, true);
@@ -30,7 +32,8 @@ public final class PreparedPackCache {
 
     PreparedPack resolve(Path pack, Map<String, String> options, int dimension,
                          Supplier<PreparedPack> prepare) throws IOException {
-        var key = new Key(pack, options == null ? Map.of() : Map.copyOf(options), dimension, stamps(pack));
+        var key = new Key(pack, options == null ? Map.of() : Map.copyOf(options), dimension,
+                DistantHorizonsSupport.active(), stamps(pack));
         int started;
         synchronized (this) {
             var hit = entries.get(key);

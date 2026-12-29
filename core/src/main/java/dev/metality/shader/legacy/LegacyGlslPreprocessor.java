@@ -26,7 +26,9 @@ public final class LegacyGlslPreprocessor {
         FULLSCREEN,
         GBUFFER_TERRAIN,
         GBUFFER_GENERAL,
-        SHADOW
+        SHADOW,
+        /** dh_terrain and dh_water: Distant Horizons LOD vertices, decoded as Iris does. */
+        GBUFFER_DH
     }
 
     public record SamplerBindingSpec(
@@ -655,7 +657,9 @@ public final class LegacyGlslPreprocessor {
         header.append("#define METALITY_APPLE_SILICON 1\n");
         for (var e : finalMacros.entrySet()) {
             String k = e.getKey();
-            if (k != null && k.startsWith("MC_RENDER_STAGE_")) {
+            // Material IDs occur in GLSL expressions as well as preprocessor conditions.
+            if (k != null && (k.startsWith("MC_RENDER_STAGE_")
+                    || (k.startsWith("DH_BLOCK_") && finalBody.contains(k)))) {
                 header.append("#ifndef ").append(k).append("\n#define ").append(k).append(' ').append(e.getValue()).append("\n#endif\n");
             }
         }
@@ -797,6 +801,70 @@ public final class LegacyGlslPreprocessor {
             header.append("    return (id16 == 0u) ? -1 : int(id16);\n");
             header.append("}\n");
         }
+        if (passKind == PassKind.GBUFFER_DH) {
+            // Iris DHTerrainTransformer: dhMaterialId is a global set from the LOD vertex.
+            header.append("int dhMaterialId;\n");
+            header.append("vec3 _m_dhOctNormal(uvec2 packedNormal) {\n");
+            header.append("    vec2 oct = vec2(packedNormal) * (2.0 / 255.0) - 1.0;\n");
+            header.append("    vec3 n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));\n");
+            header.append("    if (n.z < 0.0) n.xy = (1.0 - abs(oct.yx)) * (2.0 * step(vec2(0.0), oct) - 1.0);\n");
+            header.append("    return normalize(n);\n");
+            header.append("}\n");
+            header.append("vec3 _m_dhNormal(uint i) {\n");
+            header.append("    const vec3 n[6] = vec3[](vec3(0, -1, 0), vec3(0, 1, 0), vec3(0, 0, -1), vec3(0, 0, 1), vec3(-1, 0, 0), vec3(1, 0, 0));\n");
+            header.append("    return n[min(i, 5u)];\n");
+            header.append("}\n");
+        }
+    }
+
+    /**
+     * Decodes Distant Horizons' POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET vertex (24 bytes, six words) exactly
+     * as Iris 1.12.5 does in DHTerrainTransformer._vert_init: 16-bit position plus 256ths, wrap above 32767,
+     * a 0.01 micro offset, packed or indexed normal, the material, and light nibbles. Light becomes vanilla
+     * lightmap units (16 per level) so the lightmap texture matrix gives Iris's (n + 0.5) / 16. The draw's
+     * chunk offset carries DH's modelOffset (the LOD's corner minus the camera).
+     */
+    private static List<String> dhVertexPrologue() {
+        return List.of(
+                "    vec2 _m_skyTriangle = vec2(0.0);",
+                "    uint _m_fmt = 15u;",
+                "    uint _m_w = uint(gl_VertexID) * 6u;",
+                "    uint _m_p0 = _vboWords[_m_w];",
+                "    uint _m_p1 = _vboWords[_m_w + 1u];",
+                "    uvec3 _m_vpos = uvec3(_m_p0 & 0xFFFFu, _m_p0 >> 16u, _m_p1 & 0xFFFFu);",
+                "    uint _m_meta = _m_p1 >> 16u;",
+                "    uvec4 _m_extra = (uvec4(_vboWords[_m_w + 3u]) >> uvec4(0u, 8u, 16u, 24u)) & 255u;",
+                "    uvec4 _m_offs = (uvec4(_vboWords[_m_w + 4u]) >> uvec4(0u, 8u, 16u, 24u)) & 255u;",
+                "    uvec4 _m_uvn = (uvec4(_vboWords[_m_w + 5u]) >> uvec4(0u, 8u, 16u, 24u)) & 255u;",
+                "    uint _m_micro = (_m_meta & 0xFF00u) >> 8u;",
+                "    vec3 _m_microOff = vec3(",
+                "            (_m_micro & 1u) != 0u ? ((_m_micro & 2u) != 0u ? -0.01 : 0.01) : 0.0,",
+                "            (_m_micro & 4u) != 0u ? ((_m_micro & 8u) != 0u ? -0.01 : 0.01) : 0.0,",
+                "            (_m_micro & 16u) != 0u ? ((_m_micro & 32u) != 0u ? -0.01 : 0.01) : 0.0);",
+                "    uint _m_lights = _m_meta & 255u;",
+                "    vec3 _m_pos = vec3(_m_vpos) + vec3(_m_offs.xyz) / 256.0;",
+                "    if ((_m_offs.w & 1u) != 0u) _m_pos -= vec3(greaterThan(_m_vpos, uvec3(32767u))) * 65536.0;",
+                "    vec3 _m_nrm = ((_m_offs.w & 1u) != 0u && _m_micro == 0u) ? _m_dhOctNormal(_m_uvn.zw) : _m_dhNormal(_m_extra.y);",
+                "    _m_pos += _m_microOff + _metality_ChunkOffsetAndAlphaRef.xyz;",
+                "    dhMaterialId = int(_m_extra.x);",
+                "    vec2 _m_uv2 = vec2(float(_m_lights >> 4u), float(_m_lights & 15u)) * 16.0;",
+                "    vec4 _m_col = _m_u8x4(_vboWords[_m_w + 2u]);",
+                "    vec3 _m_tRef = (abs(_m_nrm.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);",
+                "    _metality_Vertex = vec4(_m_pos, 1.0);",
+                "    _metality_Color = _m_col;",
+                "    _metality_Normal = _m_nrm;",
+                "    _metality_MultiTexCoord0 = vec4(0.0, 0.0, 0.0, 1.0);",
+                "    _metality_MultiTexCoord1 = vec4(_m_uv2, 0.0, 1.0);",
+                "    _metality_mc_midTexCoord = vec4(0.0, 0.0, 0.0, 1.0);",
+                "    _metality_at_tangent = vec4(normalize(cross(_m_tRef, _m_nrm)), 1.0);",
+                "    _metality_mc_Entity = vec4(-1.0, 0.0, 0.0, 0.0);",
+                "    _metality_at_midBlock = vec4(0.0);",
+                "    vaPosition = _m_pos;",
+                "    vaNormal = _m_nrm;",
+                "    vaColor = _m_col;",
+                "    vaUV0 = vec2(0.0);",
+                "    vaUV2 = ivec2(_m_uv2);"
+        );
     }
 
     // The declaration rewriter is line-based, but GLSL global expressions may span
@@ -831,6 +899,7 @@ public final class LegacyGlslPreprocessor {
     }
 
     private static List<String> vertexPrologue(PassKind passKind) {
+        if (passKind == PassKind.GBUFFER_DH) return dhVertexPrologue();
         List<String> lines = buildVertexMainPrologue(passKind);
         if (passKind != PassKind.GBUFFER_GENERAL) return lines;
         lines = new ArrayList<>(lines);
@@ -1189,9 +1258,10 @@ public final class LegacyGlslPreprocessor {
         };
     }
 
-    private static String canonicalSamplerName(String rawName) {
+    static String canonicalSamplerName(String rawName) {
         return switch (rawName) {
             case "tex", "texture", "gtexture" -> "gtexture";
+            case "dhDepthTex" -> "dhDepthTex0";
             case "gcolor" -> "colortex0";
             case "gdepth" -> "colortex1";
             case "gnormal" -> "colortex2";

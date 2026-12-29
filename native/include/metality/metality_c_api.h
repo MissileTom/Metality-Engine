@@ -1135,7 +1135,8 @@ typedef enum MetalityIrisSamplerKind {
     METALITY_IRIS_SAMP_LIGHTMAP = 6,
     METALITY_IRIS_SAMP_OVERLAY = 7,
     METALITY_IRIS_SAMP_SPECULAR = 8,
-    METALITY_IRIS_SAMP_CUSTOM = 9
+    METALITY_IRIS_SAMP_CUSTOM = 9,
+    METALITY_IRIS_SAMP_DHDEPTH = 10
 } MetalityIrisSamplerKind;
 
 typedef struct MetalityIrisFrameUniforms {
@@ -1294,6 +1295,24 @@ METALITY_API void metality_iris_shadow_snapshot_opaque(
 );
 
 METALITY_API void metality_iris_shadow_end(
+    MetalityContext* ctx,
+    MetalityIrisPackHandle pack
+);
+
+/* Distant Horizons terrain draws into the gbuffers with its own depth (dhDepthTex). Off by default. */
+METALITY_API void metality_iris_dh_set_active(
+    MetalityIrisPackHandle pack,
+    bool active
+);
+
+/* Copies DH depth after the opaque DH pass into dhDepthTex1. */
+METALITY_API void metality_iris_dh_snapshot_opaque(
+    MetalityContext* ctx,
+    MetalityIrisPackHandle pack
+);
+
+/* Resets both DH depth textures to the far plane, so later passes see no DH terrain this frame. */
+METALITY_API void metality_iris_dh_clear_depth(
     MetalityContext* ctx,
     MetalityIrisPackHandle pack
 );

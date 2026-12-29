@@ -15,6 +15,7 @@ namespace {
 constexpr uint32_t kMaxColortex = 20u;
 constexpr uint32_t kMaxRenderTargets = 8u;
 constexpr uint32_t kMaxGbufferSlots = 24u;
+constexpr int32_t kDhTerrainSlot = 22; // dh_terrain = 22, dh_water = 23
 constexpr uint32_t kIrisRingSlots = 3u;
 constexpr size_t kIrisBlockGridVoxels = 256u * 128u * 256u;
 constexpr size_t kIrisBlockGridBytes = kIrisBlockGridVoxels * sizeof(uint16_t);
@@ -297,6 +298,12 @@ struct MetalityIrisPackImpl {
     bool in_shadow_phase = false;
     bool shadow_cleared_this_frame = false;
     bool depthtex1_captured = false;
+
+    // Distant Horizons: its terrain has its own depth, read by the pack as dhDepthTex (all) and dhDepthTex1 (opaque).
+    bool dh_active = false;
+    id<MTLTexture> dhdepth[2] = {nil, nil};
+    bool dh_opaque_captured = false;
+    bool active_gbuf_dh_depth = false;
 };
 
 namespace {
@@ -416,6 +423,20 @@ void ensure_runtime_targets(MetalityContext* ctx, MetalityIrisPackImpl* p, uint3
             dd.storageMode = MTLStorageModePrivate;
             p->depthtex[d] = [p->device newTextureWithDescriptor:dd];
         }
+        p->dhdepth[0] = nil;
+        p->dhdepth[1] = nil;
+    }
+
+    if (p->dh_active && !p->dhdepth[0]) {
+        for (int d = 0; d < 2; ++d) {
+            MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                                                          width:scaled_w
+                                                                                         height:scaled_h
+                                                                                      mipmapped:NO];
+            dd.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+            dd.storageMode = MTLStorageModePrivate;
+            p->dhdepth[d] = [p->device newTextureWithDescriptor:dd];
+        }
     }
 
     if (!p->shadowtex[0] || p->shadowtex[0].width != p->shadow_res) {
@@ -532,6 +553,8 @@ IrisPassRecord* resolve_gbuffer_pass(MetalityIrisPackImpl* p, int32_t slot, bool
     IrisPassRecord* direct = solid_hsr ? p->gbuffer_solid[slot] : p->gbuffer_cutout[slot];
     if (!direct) direct = solid_hsr ? p->gbuffer_cutout[slot] : p->gbuffer_solid[slot];
     if (direct) return direct;
+    // dh_terrain and dh_water have no fallback: without them Distant Horizons terrain is not drawn.
+    if (slot >= kDhTerrainSlot) return nullptr;
 
     // Standard Iris program fallback hierarchy
     static constexpr int32_t kFallbacks[] = {
@@ -566,11 +589,11 @@ IrisPassRecord* resolve_gbuffer_pass(MetalityIrisPackImpl* p, int32_t slot, bool
         if (!fb) fb = solid_hsr ? p->gbuffer_cutout[cur] : p->gbuffer_solid[cur];
         if (fb) return fb;
     }
-    for (uint32_t i = 0; i < kMaxGbufferSlots; ++i) {
+    for (int32_t i = 0; i < kDhTerrainSlot; ++i) {
         IrisPassRecord* any_rec = solid_hsr ? p->gbuffer_solid[i] : p->gbuffer_cutout[i];
         if (any_rec) return any_rec;
     }
-    for (uint32_t i = 0; i < kMaxGbufferSlots; ++i) {
+    for (int32_t i = 0; i < kDhTerrainSlot; ++i) {
         IrisPassRecord* any_rec = p->gbuffer_solid[i] ? p->gbuffer_solid[i] : p->gbuffer_cutout[i];
         if (any_rec) return any_rec;
     }
@@ -698,6 +721,13 @@ void bind_iris_pass_samplers(
                 samp = p->samp_nearest_clamp;
                 break;
             }
+            case METALITY_IRIS_SAMP_DHDEPTH: {
+                // dhDepthTex1 reads the opaque copy once it exists; before that both read the live depth.
+                uint32_t di = (sb.index == 1u && p->dh_opaque_captured) ? 1u : 0u;
+                tex = p->dhdepth[di] ? p->dhdepth[di] : p->fallback_depth;
+                samp = p->samp_nearest_clamp;
+                break;
+            }
             case METALITY_IRIS_SAMP_CUSTOM: {
                 auto it = p->custom_textures.find(sb.custom_name);
                 if (it != p->custom_textures.end() && it->second.tex) {
@@ -733,6 +763,31 @@ void bind_iris_pass_samplers(
                 [enc setVertexSamplerState:samp atIndex:sb.slot];
             }
         }
+    }
+}
+
+void end_active_encoder(MetalityContext* ctx, MetalityIrisPackImpl* p) {
+    if (ctx->active_render_encoder) {
+        [ctx->active_render_encoder endEncoding];
+        ctx->active_render_encoder = nil;
+        ctx->enc_state.reset();
+        ctx->iris_draw_active = false;
+    }
+    p->active_gbuf_rt_count = 0;
+}
+
+// Both DH depth textures back to the far plane. Composite passes then treat every pixel as having no DH terrain.
+void clear_dh_depth(MetalityContext* ctx, MetalityIrisPackImpl* p) {
+    p->dh_opaque_captured = false;
+    if (!p->dh_active) return;
+    for (int d = 0; d < 2; ++d) {
+        if (!p->dhdepth[d]) continue;
+        MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.depthAttachment.texture = p->dhdepth[d];
+        rpd.depthAttachment.loadAction = MTLLoadActionClear;
+        rpd.depthAttachment.storeAction = MTLStoreActionStore;
+        rpd.depthAttachment.clearDepth = 1.0; // Standard-Z, as depthtex0
+        [[ctx->active_command_buffer renderCommandEncoderWithDescriptor:rpd] endEncoding];
     }
 }
 
@@ -1335,6 +1390,8 @@ bool metality_iris_frame_begin(
             [[ctx->active_command_buffer renderCommandEncoderWithDescriptor:crpd] endEncoding];
         }
 
+        clear_dh_depth(ctx, pack);
+
         pack->in_gbuffer_phase = true;
         pack->depthtex1_captured = false;
         pack->active_gbuf_rt_count = 0;
@@ -1474,6 +1531,40 @@ void metality_iris_shadow_snapshot_opaque(
     }
 }
 
+void metality_iris_dh_set_active(MetalityIrisPackHandle pack, bool active) {
+    if (!pack) return;
+    pack->dh_active = active;
+    if (!active) {
+        pack->dhdepth[0] = nil;
+        pack->dhdepth[1] = nil;
+        pack->dh_opaque_captured = false;
+    }
+}
+
+void metality_iris_dh_snapshot_opaque(MetalityContext* ctx, MetalityIrisPackHandle pack) {
+    if (!ctx || !ctx->active_command_buffer || !pack || !pack->dh_active) return;
+    if (!pack->dhdepth[0] || !pack->dhdepth[1]) return;
+    @autoreleasepool {
+        end_active_encoder(ctx, pack);
+        id<MTLBlitCommandEncoder> blit = [ctx->active_command_buffer blitCommandEncoder];
+        [blit copyFromTexture:pack->dhdepth[0]
+                  sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(pack->dhdepth[0].width, pack->dhdepth[0].height, 1)
+                    toTexture:pack->dhdepth[1]
+             destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+        pack->dh_opaque_captured = true;
+    }
+}
+
+void metality_iris_dh_clear_depth(MetalityContext* ctx, MetalityIrisPackHandle pack) {
+    if (!ctx || !ctx->active_command_buffer || !pack) return;
+    @autoreleasepool {
+        end_active_encoder(ctx, pack);
+        clear_dh_depth(ctx, pack);
+    }
+}
+
 void metality_iris_shadow_end(
     MetalityContext* ctx,
     MetalityIrisPackHandle pack
@@ -1514,12 +1605,16 @@ bool metality_iris_gbuffer_begin_draw(
     if (!ctx || !ctx->active_command_buffer || !pack || !draw_u) return false;
     IrisPassRecord* rec = resolve_gbuffer_pass(pack, gbuffer_slot, solid_hsr);
     if (!rec || !rec->pso) return false;
+    const bool dh_draw = gbuffer_slot >= kDhTerrainSlot;
+    id<MTLTexture> depth_target = dh_draw ? pack->dhdepth[0] : pack->depthtex[0];
+    if (dh_draw && (!pack->dh_active || !depth_target)) return false;
 
     @autoreleasepool {
-        // Check if active render encoder already targets the exact same MRT colortex list
+        // Check if active render encoder already targets the exact same MRT colortex list and depth
         bool same_targets = (ctx->active_render_encoder != nil)
                 && pack->in_gbuffer_phase
                 && !pack->in_shadow_phase
+                && (pack->active_gbuf_dh_depth == dh_draw)
                 && (pack->active_gbuf_rt_count > 0u)
                 && (pack->active_gbuf_rt_count == rec->render_targets.size());
         if (same_targets) {
@@ -1553,11 +1648,12 @@ bool metality_iris_gbuffer_begin_draw(
                     rpd.colorAttachments[i].storeAction = MTLStoreActionStore;
                 }
             }
-            if (pack->depthtex[0]) {
-                rpd.depthAttachment.texture = pack->depthtex[0];
+            if (depth_target) {
+                rpd.depthAttachment.texture = depth_target;
                 rpd.depthAttachment.loadAction = MTLLoadActionLoad;
                 rpd.depthAttachment.storeAction = MTLStoreActionStore;
             }
+            pack->active_gbuf_dh_depth = dh_draw;
             id<MTLRenderCommandEncoder> enc = [ctx->active_command_buffer renderCommandEncoderWithDescriptor:rpd];
             if (!enc) return false;
             ctx->active_render_encoder = enc;

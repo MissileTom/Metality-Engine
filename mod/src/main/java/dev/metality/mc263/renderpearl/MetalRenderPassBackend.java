@@ -483,6 +483,11 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
         if (!irisIntercept || !Mc263IrisBridge.isMainPassInterceptActive()) {
             return false;
         }
+        // Another mod's screen quad (Distant Horizons' fades) would be placed in the world as one huge triangle.
+        if (boundPipeline != null && ScreenSpacePipelines.isScreenSpace(boundPipeline)) {
+            ScreenSpacePipelines.reportSkipped(boundPipeline.name());
+            return false;
+        }
         MetalPearlBuffer effDyn = (boundPipeline != null && boundPipeline.usesDynamicTransforms()) ? dynTransformsBuf : null;
         MetalPearlBuffer effTerr = (boundPipeline != null && boundPipeline.usesTerrainUniform()) ? terrainUniformBuf : null;
         MetalPearlBuffer effChunk = (boundPipeline != null && boundPipeline.usesChunkSection()) ? chunkSectionBuf : null;

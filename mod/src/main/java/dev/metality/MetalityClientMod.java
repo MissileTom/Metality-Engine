@@ -2,6 +2,10 @@ package dev.metality;
 
 import dev.metality.api.MetalityApi;
 import dev.metality.mc263.bench.MetalityCheck;
+import dev.metality.mc263.dh.DhBridge;
+import dev.metality.mc263.renderpearl.MetalDeviceBackend;
+import dev.metality.mc263.shader.Mc263ShaderRuntime;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import dev.metality.mc263.glass.ConnectedGlassBlockStateModel;
 import dev.metality.mc263.gui.MetalityKeybinds;
 import dev.metality.mc263.gui.ShaderPackNotice;
@@ -31,6 +35,10 @@ public final class MetalityClientMod implements ClientModInitializer {
         if (MetalityApi.isAvailable()) {
             Mc263ChunkAdapter.ensureVanillaPresetsRegistered(MetalityApi.get().materials());
         }
+        DhBridge.init();
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> DhBridge.tick(
+                MetalDeviceBackend.activeInstance().map(b -> b.publicEngine().activeLegacyPack()).orElse(null),
+                Mc263ShaderRuntime::reloadActiveShaderPack));
         LOGGER.info("Metality Client Engine bootstrapped (Apple Silicon Native Metal 3/4 + RenderPearl Metal Backend).");
     }
 }

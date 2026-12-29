@@ -168,6 +168,7 @@ public abstract class LevelRendererMixin {
                 Mc263IrisBridge.endRealShadowPass();
             }
         }
+        Mc263IrisBridge.renderDistantHorizonsOpaque();
         if (Mc263ShaderRuntime.isApertureWorldShaderActive() && !Mc263IrisBridge.isMainPassInterceptActive()) {
             Mc263EntityShadowRecorder.setRecording(true);
         }

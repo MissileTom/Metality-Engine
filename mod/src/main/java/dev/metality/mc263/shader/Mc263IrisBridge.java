@@ -3,6 +3,7 @@ package dev.metality.mc263.shader;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.metality.backend.MetalGpuTexture;
 import dev.metality.impl.DefaultMetalityEngine;
+import dev.metality.mc263.dh.DhBridge;
 import dev.metality.mc263.mixin.GameRendererAccessor;
 import dev.metality.mc263.renderpearl.MetalDeviceBackend;
 import dev.metality.mc263.renderpearl.MetalPearlBuffer;
@@ -12,6 +13,7 @@ import dev.metality.mc263.renderpearl.MetalPearlTextureView;
 import dev.metality.mc263.renderpearl.MetalRenderPipeline;
 import dev.metality.mc263.world.Mc263ChunkAdapter;
 import dev.metality.nativebridge.MetalityFFM;
+import dev.metality.shader.legacy.DistantHorizonsSupport;
 import dev.metality.shader.legacy.IrisExpressionEvaluator;
 import dev.metality.shader.legacy.IrisPropertiesAndOptionParser.IrisPackConfig;
 import dev.metality.shader.legacy.IrisUniformLayout;
@@ -45,6 +47,7 @@ import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 import org.joml.Vector4f;
@@ -815,6 +818,9 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_PREV_CAM_INT, prevCamIntX, prevCamIntY, prevCamIntZ, utcMillis);
         IrisUniformLayout.writeIvec4(FRAME_UBO, OFF_VOXEL_INFO, gridOriginX, gridOriginY, gridOriginZ, gridPopulated ? 1 : 0);
         MemorySegment.copy(CUSTOM_U_FLAT, 0, FRAME_UBO, ValueLayout.JAVA_FLOAT, OFF_CUSTOM_U, 256);
+        if (DistantHorizonsSupport.active()) {
+            writeDistantHorizonsPlanes();
+        }
 
         GBUF_PREV_MV.set(GBUF_MV);
         GBUF_PREV_PROJ.set(GBUF_PROJ);
@@ -835,8 +841,99 @@ public final class Mc263IrisBridge {
         if (mainPassInterceptActive && !opaqueCompleted && activeFramePack != null) {
             opaqueCompleted = true;
             activeFramePack.executeDeferred();
+            // Iris beginTranslucents: deferred passes, then Distant Horizons water, then vanilla translucents.
+            DhBridge.renderTranslucent(activeFramePack);
         }
     }
+
+    /** Iris draws Distant Horizons' opaque terrain before vanilla's; here that is after the shadow pass. */
+    public static void renderDistantHorizonsOpaque() {
+        if (mainPassInterceptActive && activeFramePack != null) {
+            DhBridge.renderOpaque(activeFramePack);
+        }
+    }
+
+    // Distant Horizons planes, this frame and last (Iris DHCompat), and the projection built from them.
+    private static final Matrix4f DH_PROJ = new Matrix4f();
+    private static final Matrix4f DH_PROJ_INV = new Matrix4f();
+    private static final float[] M16_DH_PROJ = new float[16];
+    private static final float[] M16_DH_PROJ_INV = new float[16];
+    private static float dhNear = 0.01f;
+    private static float dhFar = 1.0f;
+    private static float dhPrevNear = 0.01f;
+    private static float dhPrevFar = 1.0f;
+    private static boolean dhHasPrevious;
+
+    private static void writeDistantHorizonsPlanes() {
+        float tick = tickDelta();
+        float near = DhBridge.nearPlane(tick);
+        float far = Math.max(near + 1.0f, DhBridge.farPlane());
+        if (!dhHasPrevious) {
+            dhPrevNear = near;
+            dhPrevFar = far;
+            dhHasPrevious = true;
+        }
+        dhNear = near;
+        dhFar = far;
+        IrisUniformLayout.writeVec4(FRAME_UBO, IrisUniformLayout.OFF_DH_PLANES, near, far,
+                (float) DhBridge.renderDistanceBlocks(), dhPrevNear);
+        IrisUniformLayout.writeVec4(FRAME_UBO, IrisUniformLayout.OFF_DH_PREVIOUS_FAR, dhPrevFar, 0.0f, 0.0f, 0.0f);
+        // Same GL form as gbufferProjection, with DH near and far (the shader-side dhProjection matches it).
+        DH_PROJ.set(GBUF_PROJ)
+                .m22(-(far + near) / (far - near))
+                .m32(-(2.0f * far * near) / (far - near));
+        DH_PROJ.get(M16_DH_PROJ);
+        DH_PROJ_INV.set(DH_PROJ).invert().get(M16_DH_PROJ_INV);
+        dhPrevNear = near;
+        dhPrevFar = far;
+    }
+
+    public static Matrix4fc dhModelView() {
+        return GBUF_MV;
+    }
+
+    public static Matrix4fc dhProjection() {
+        return DH_PROJ;
+    }
+
+    public static float tickDelta() {
+        return Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
+    }
+
+    /**
+     * One Distant Horizons buffer with dh_terrain (slot 22) or dh_water (slot 23), into the gbuffers and DH depth.
+     * The vertex shader decodes DH's 24-byte vertex (format 15) and adds the LOD's offset from the camera.
+     * Culling, depth test and blending follow Iris's DH pipeline.
+     */
+    public static boolean drawDistantHorizons(int slot, long vertexBuffer, long indexBuffer, boolean indexU16,
+                                              int indexCount, float offX, float offY, float offZ) {
+        LegacyIrisRuntimePack pack = activeFramePack;
+        if (!mainPassInterceptActive || pack == null || indexCount <= 0) return false;
+        boolean water = slot == LegacyIrisRuntimePack.SLOT_DH_WATER;
+        DRAW_MVP.set(DH_PROJ).mul(GBUF_MV).get(M16_DRAW_MVP);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV, M16_GBUF_MV);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_PROJ, M16_DH_PROJ);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MVP, M16_DRAW_MVP);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_MV_INV, M16_GBUF_MV_INV);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_PROJ_INV, M16_DH_PROJ_INV);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT0, M16_IDENTITY);
+        IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
+        IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
+        IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, offX, offY, offZ, -1.0f);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, water ? 17 : 8, 0, 0, DH_VERTEX_FORMAT);
+        IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, 1.0f, 1.0f, 1.0f, 1.0f);
+        if (!pack.gbufferBeginDraw(slot, MetalityFFM.DEPTH_GREATER, true,
+                water ? MetalityFFM.CULL_NONE : MetalityFFM.CULL_BACK, false,
+                water ? MetalityFFM.BLEND_ALPHA : MetalityFFM.BLEND_OPAQUE, DRAW_UBO,
+                vertexBuffer, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L)) {
+            return false;
+        }
+        pack.drawIndexed(indexBuffer, 0L, indexCount, indexU16);
+        return true;
+    }
+
+    /** Format 15, six words a vertex: DH's POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET. */
+    public static final int DH_VERTEX_FORMAT = 15 | (6 << 8);
 
     private static int irisBiomeCategory(net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome) {
         if (biome.is(BiomeTags.WITHOUT_WANDERING_TRADER_SPAWNS)) return 0;

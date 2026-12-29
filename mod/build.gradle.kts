@@ -18,8 +18,18 @@ java {
     withSourcesJar()
 }
 
+repositories {
+    exclusiveContent {
+        forRepository { maven("https://api.modrinth.com/maven") { name = "Modrinth" } }
+        filter { includeGroup("maven.modrinth") }
+    }
+}
+
 dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
+    // Distant Horizons API only for compiling; the mod is optional and never shipped inside Metality.
+    // 3.5.0-26.4.1, sha1 0a19a29760b2bef21fb5eeab5a3b69f6692e2ef9 (the jar in the Pumpkin client pack).
+    compileOnly("maven.modrinth:distanthorizons:3.5.0-26.4.1")
     implementation("net.fabricmc:fabric-loader:$loaderVersion")
     implementation("net.fabricmc.fabric-api:fabric-api:$fabricApiVersion")
 

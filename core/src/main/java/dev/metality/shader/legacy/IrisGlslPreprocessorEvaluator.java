@@ -165,6 +165,9 @@ public final class IrisGlslPreprocessorEvaluator {
         macros.put("MC_RENDER_STAGE_RAIN_SNOW", "21");
         macros.put("MC_RENDER_STAGE_WORLD_BORDER", "22");
         macros.put("MC_RENDER_STAGE_HAND_TRANSLUCENT", "23");
+        if (DistantHorizonsSupport.active()) {
+            macros.putAll(DistantHorizonsSupport.macros());
+        }
 
         if (programDefine != null && !programDefine.isBlank()) {
             macros.put(programDefine, "1");
