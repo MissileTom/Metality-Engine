@@ -69,6 +69,50 @@ class MetalitySettingsConfigTest {
         assertFalse(reloaded.containsKey("CLOUD_QUALITY"));
     }
 
+    /** The Performance pack ships one extra file. The game must read it, and a player's own changes must outlive it. */
+    @Test
+    void performancePresetIsReadAndThePlayersChangesOutliveIt(@TempDir Path game) throws IOException {
+        String pack = "ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8";
+        Path packaging = Path.of(System.getProperty("user.dir")).resolveSibling("packaging").resolve("modrinth");
+        Path shaders = Files.createDirectories(game.resolve("shaderpacks"));
+        Files.copy(packaging.resolve("defaults/shaderpacks/" + pack + ".txt"), shaders.resolve(pack + ".txt"));
+        Path installed = MetalitySettingsConfig.packOverridesFile(game, pack);
+        Files.copy(packaging.resolve("presets/performance/shaderpacks").resolve(installed.getFileName()), installed);
+
+        var first = MetalitySettingsConfig.loadPackOverrides(game, pack);
+        assertEquals("128.0", first.get("shadowDistance"));
+        assertEquals("1", first.get("LIGHTSHAFT_QUALI_DEFINE"));
+        assertEquals("1", first.get("SHADOW_QUALITY"));
+        assertEquals("1", first.get("BLOCK_REFLECT_QUALITY"));
+        assertEquals("14", first.get("MOON_GLARE_AMOUNT"), "the preset must leave the other defaults alone");
+
+        // The player puts shadow quality back to the pack's default and picks a longer shadow range.
+        MetalitySettingsConfig.savePackOptions(game, pack, List.of(
+                new ShaderPackOption("shadowDistance", "256.0", "192.0", List.of(), false, null),
+                new ShaderPackOption("LIGHTSHAFT_QUALI_DEFINE", "1", "2", List.of(), false, null),
+                new ShaderPackOption("SHADOW_QUALITY", "2", "2", List.of(), false, null),
+                new ShaderPackOption("BLOCK_REFLECT_QUALITY", "1", "3", List.of(), false, null),
+                new ShaderPackOption("MOON_GLARE_AMOUNT", "14", "10", List.of(), false, null)));
+        assertTrue(Files.exists(installed), "if this file goes, the launcher pack would put the preset back");
+        var second = MetalitySettingsConfig.loadPackOverrides(game, pack);
+        assertEquals("256.0", second.get("shadowDistance"));
+        assertFalse(second.containsKey("SHADOW_QUALITY"));
+        assertEquals("1", second.get("BLOCK_REFLECT_QUALITY"));
+    }
+
+    /** Every option back at the pack's own default must still leave a file, or the preset would return on the next start. */
+    @Test
+    void resettingEverythingDoesNotBringThePresetBack(@TempDir Path game) throws IOException {
+        String pack = "ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8";
+        Path packaging = Path.of(System.getProperty("user.dir")).resolveSibling("packaging").resolve("modrinth");
+        Files.createDirectories(game.resolve("shaderpacks"));
+        Files.copy(packaging.resolve("defaults/shaderpacks/" + pack + ".txt"), game.resolve("shaderpacks").resolve(pack + ".txt"));
+        MetalitySettingsConfig.savePackOptions(game, pack, List.of(
+                new ShaderPackOption("shadowDistance", "192.0", "192.0", List.of(), false, null),
+                new ShaderPackOption("MOON_GLARE_AMOUNT", "10", "10", List.of(), false, null)));
+        assertTrue(Files.exists(MetalitySettingsConfig.packOverridesFile(game, pack)));
+    }
+
     @Test
     void configSaveAndLoadRoundtrip(@TempDir Path tempDir) {
         MetalitySettingsConfig cfg = MetalitySettingsConfig.load(tempDir);

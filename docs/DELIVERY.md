@@ -17,7 +17,7 @@ Keep the first release small. The deliverable is one Mac Fabric mod for the pinn
 
 Proven so far for this section, outside the Modrinth App:
 
-- [x] One command builds the `.mrpack` from any commit: `scripts/build-modrinth-pack.sh <commit> <output folder>`. The same commit gives the same bytes. It holds our jar and default settings only; everything else is a pinned official download, checked by size, SHA-1 and SHA-512.
+- [x] One command builds the `.mrpack` from any commit: `scripts/build-modrinth-pack.sh <commit> <output folder>`. The same commit gives the same bytes. A third argument, `performance`, builds a second pack with that preset and its own profile name. A pack holds our jar and default settings only; everything else is a pinned official download, checked by size, SHA-1 and SHA-512.
 - [x] An unpacked pack starts, builds the shader pack itself and loads it. If the shader pack is missing, the game says so and keeps running.
 - [x] Video settings and shader files stay the same through a restart, upgrade, downgrade, both jars present, removal and reinstall. Removal drops only Metality's three key bindings from `options.txt`.
 - [x] The [five-minute check](SECOND-PLAYER.md) writes a results file with no personal data.

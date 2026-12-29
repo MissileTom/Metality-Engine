@@ -9,11 +9,12 @@ import java.util.*;
 import java.util.zip.*;
 
 /**
- * Builds the Modrinth pack: java scripts/BuildModrinthPack.java <metality jar> <output .mrpack>
+ * Builds the Modrinth pack: java scripts/BuildModrinthPack.java <metality jar> <output .mrpack> [preset]
  * Checks a pack:            java scripts/BuildModrinthPack.java --unpack <.mrpack> <new empty folder>
  *
  * The pack holds only our jar and default settings. Every other file is an official download pinned in
- * packaging/modrinth/files.tsv. The same inputs always give the same bytes.
+ * packaging/modrinth/files.tsv. The same inputs always give the same bytes. A preset is a folder in
+ * packaging/modrinth/presets whose settings files are added to the defaults; the pack then has its own profile name.
  */
 public final class BuildModrinthPack {
     static final Path ROOT = Path.of("").toAbsolutePath();
@@ -22,11 +23,11 @@ public final class BuildModrinthPack {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 3 && args[0].equals("--unpack")) unpack(Path.of(args[1]), Path.of(args[2]));
-        else if (args.length == 2) build(Path.of(args[0]), Path.of(args[1]));
-        else throw new IllegalArgumentException("Usage: <metality jar> <output .mrpack>  |  --unpack <.mrpack> <new folder>");
+        else if (args.length == 2 || args.length == 3) build(Path.of(args[0]), Path.of(args[1]), args.length == 3 ? args[2] : "");
+        else throw new IllegalArgumentException("Usage: <metality jar> <output .mrpack> [preset]  |  --unpack <.mrpack> <new folder>");
     }
 
-    static void build(Path jar, Path output) throws Exception {
+    static void build(Path jar, Path output, String preset) throws Exception {
         Properties gradle = new Properties();
         try (Reader in = Files.newBufferedReader(ROOT.resolve("gradle.properties"))) { gradle.load(in); }
         String version = gradle.getProperty("mod_version"), minecraft = gradle.getProperty("minecraft_version");
@@ -45,24 +46,26 @@ public final class BuildModrinthPack {
         // Defaults go through YOSBR, which only copies a file the player does not have yet.
         // Placing them directly would let the launcher replace the player's own settings on an update.
         Path defaults = ROOT.resolve("packaging/modrinth/defaults");
-        try (var files = Files.walk(defaults)) {
-            for (Path file : files.filter(Files::isRegularFile).toList()) {
-                String name = defaults.relativize(file).toString();
-                if (name.endsWith(".DS_Store")) continue;
-                if (!name.matches(".*\\.(txt|json|properties)")) throw new IOException("Only settings files belong in defaults: " + name);
-                entries.put("overrides/config/yosbr/" + name, Files.readAllBytes(file));
-            }
-        }
+        addSettings(entries, defaults);
         // Without this file every player starts with the shader pack's own look instead of ours, and nothing reports it.
         Properties engine = new Properties();
         try (Reader in = Files.newBufferedReader(defaults.resolve("config/metality.properties"))) { engine.load(in); }
         String shaders = "shaderpacks/" + engine.getProperty("activeShaderPack") + ".txt";
         if (!entries.containsKey("overrides/config/yosbr/" + shaders)) throw new IOException("The default shader settings are missing: " + shaders);
+        if (!preset.isEmpty()) {
+            Path folder = ROOT.resolve("packaging/modrinth/presets").resolve(preset);
+            if (!preset.matches("[a-z]+") || !Files.isDirectory(folder)) throw new IOException("No such preset: " + preset);
+            addSettings(entries, folder);
+            // The game only reads this exact name. With any other, the pack would silently be the normal one.
+            String choices = "shaderpacks/" + engine.getProperty("activeShaderPack").replaceAll("[^A-Za-z0-9._-]", "_") + ".properties";
+            if (!entries.containsKey("overrides/config/yosbr/" + choices)) throw new IOException("The preset has no " + choices);
+        }
+        String profile = preset.isEmpty() ? "Metality Unbound" : "Metality Unbound " + preset.substring(0, 1).toUpperCase(Locale.ROOT) + preset.substring(1);
         String ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "--", "packaging");
         if (!ignored.isEmpty()) throw new IOException("Git ignores these pack files, so other checkouts would not have them:\n" + ignored);
         Files.createDirectories(output.toAbsolutePath().getParent());
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(output))) {
-            put(zip, "modrinth.index.json", index(version, minecraft, gradle.getProperty("loader_version"), pinned).getBytes(StandardCharsets.UTF_8));
+            put(zip, "modrinth.index.json", index(profile, version, minecraft, gradle.getProperty("loader_version"), pinned).getBytes(StandardCharsets.UTF_8));
             for (var entry : entries.entrySet()) put(zip, entry.getKey(), entry.getValue());
         }
         String commit = git("rev-parse", "HEAD") + (git("status", "--porcelain").isEmpty() ? "" : " plus uncommitted changes");
@@ -71,6 +74,18 @@ public final class BuildModrinthPack {
                 + hash("SHA-256", Files.readAllBytes(output)) + "  " + output.getFileName() + "\n";
         Files.writeString(Path.of(output + ".sha256.txt"), record);
         System.out.print(record);
+    }
+
+    /** Adds a folder of settings files. Two folders may not set the same file: one would silently win. */
+    static void addSettings(Map<String, byte[]> entries, Path folder) throws IOException {
+        try (var files = Files.walk(folder)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                String name = folder.relativize(file).toString();
+                if (name.endsWith(".DS_Store")) continue;
+                if (!name.matches(".*\\.(txt|json|properties)")) throw new IOException("Only settings files belong here: " + file);
+                if (entries.put("overrides/config/yosbr/" + name, Files.readAllBytes(file)) != null) throw new IOException("Set twice: " + name);
+            }
+        }
     }
 
     /** Kept beside the pack instead of inside it, so rebuilding the same files always gives the same pack. */
@@ -125,7 +140,7 @@ public final class BuildModrinthPack {
         return result;
     }
 
-    static String index(String version, String minecraft, String loader, List<Pinned> pinned) {
+    static String index(String profile, String version, String minecraft, String loader, List<Pinned> pinned) {
         StringJoiner files = new StringJoiner(",\n");
         pinned.forEach(file -> files.add(entry(file)));
         return """
@@ -133,14 +148,14 @@ public final class BuildModrinthPack {
                   "formatVersion": 1,
                   "game": "minecraft",
                   "versionId": "%s",
-                  "name": "Metality Unbound",
+                  "name": "%s",
                   "summary": "Native Metal rendering for Apple Silicon. Shaders: Complementary Unbound by EminGT with Euphoria Patches by SpacEagle17, downloaded from Modrinth.",
                   "dependencies": {"minecraft": "%s", "fabric-loader": "%s"},
                   "files": [
                 %s
                   ]
                 }
-                """.formatted(version, minecraft, loader, files);
+                """.formatted(version, profile, minecraft, loader, files);
     }
 
     static String entry(Pinned f) {
