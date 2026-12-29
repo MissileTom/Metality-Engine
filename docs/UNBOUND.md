@@ -12,7 +12,7 @@
 
 ## Progress
 
-Checked on 29 December 2026 against build `350c49d`. 171 Java tests pass and 3 skip because optional shader packs are absent. 5 of 5 native tests and the ABI v2 check pass. "Partial" means there is evidence for part of the requirement. No visual case is accepted yet, so the checklists stay open.
+Checked on 29 December 2026 against build `f4591cd`. 176 Java tests pass and 3 skip because optional shader packs are absent. 5 of 5 native tests and the ABI v2 check pass. "Partial" means there is evidence for part of the requirement. No visual case is accepted yet, so the checklists stay open.
 
 | ID | State | Evidence or gap |
 | --- | --- | --- |
@@ -43,6 +43,7 @@ Each was seen in the game beside Iris, in one to three runs.
 - Glass, ice and water no longer flash brown.
 - Water has the right brightness beside higher blocks and inside stairs, slabs and chests.
 - The corners of the screen no longer darken at night, and Minecraft's blue picture is gone under water. The pack asks for both.
+- Every block state has the pack's own number, as on Iris: 37,839 of 37,840 match, and the last is air. Lit lamps, furnaces, candles, glow berries and tall plants now look right.
 - Leads are whole. End crystals have their white core. Darkness has the right strength.
 - Shaders for the Nether and the End are now compiled in the background before the first visit. Quitting takes under a second.
 
@@ -56,9 +57,11 @@ Two test clients joined a private server together, saw and hit each other, share
 4. Held metal items lack a sky reflection.
 5. Leads and fishing lines cast no shadow.
 6. Entering the Nether shows a blue sky for about 0.2 seconds.
-7. A lit redstone lamp is a darker orange, and dyed text on wall signs a slightly darker red.
+7. Dyed text on wall signs is a slightly darker red.
 8. Stars sit in different positions.
-9. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater.
+9. Coloured lighting, which is off by default, is not supported. Neither is Distant Horizons: it loads, but no far terrain shows.
+10. Once, with shaders switched off after a resource reload, a patch of sea floor was missing. It did not repeat.
+11. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater.
 
 ### Next
 
