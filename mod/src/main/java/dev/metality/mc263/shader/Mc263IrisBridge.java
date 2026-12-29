@@ -316,15 +316,37 @@ public final class Mc263IrisBridge {
     }
 
     public static boolean shouldDisableVanillaClouds() {
+        IrisPackConfig cfg = activePackConfig();
+        return cfg != null && cfg.cloudsOff();
+    }
+
+    /** Whether Minecraft's dark screen corners, and its red world border warning with them, stay undrawn. */
+    public static boolean shouldDisableVignette() {
+        return hidesVignette(activePackConfig());
+    }
+
+    /** Whether Minecraft's blue water texture over the screen stays undrawn. */
+    public static boolean shouldDisableUnderwaterOverlay() {
+        return hidesUnderwaterOverlay(activePackConfig());
+    }
+
+    static boolean hidesVignette(IrisPackConfig activePack) {
+        return activePack != null && !activePack.vignette();
+    }
+
+    static boolean hidesUnderwaterOverlay(IrisPackConfig activePack) {
+        return activePack != null && !activePack.underwaterOverlay();
+    }
+
+    /** Returns the settings of the Iris pack that is drawing, or null when none is. */
+    private static IrisPackConfig activePackConfig() {
         if (!legacyIrisPackLoaded) {
-            return false;
+            return null;
         }
         Optional<MetalDeviceBackend> b = MetalDeviceBackend.activeInstance();
-        if (b.isEmpty()) return false;
+        if (b.isEmpty()) return null;
         DefaultMetalityEngine eng = b.get().publicEngine();
-        if (!eng.isLegacyIrisRuntimeReady()) return false;
-        IrisPackConfig cfg = eng.activeLegacyConfig();
-        return cfg != null && cfg.cloudsOff();
+        return eng.isLegacyIrisRuntimeReady() ? eng.activeLegacyConfig() : null;
     }
 
     public static boolean isMainWorldRenderTarget(MetalGpuTexture colorTex) {
