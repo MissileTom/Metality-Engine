@@ -60,7 +60,7 @@ Two test clients joined a private server together, saw and hit each other, share
 7. Dyed text on wall signs is a slightly darker red.
 8. Stars sit in different positions.
 9. Coloured lighting, which is off by default, is not supported. Neither is Distant Horizons: it loads, but no far terrain shows.
-10. Once, with shaders switched off after a resource reload, a patch of sea floor was missing. It did not repeat.
+10. After all terrain is rebuilt, such as when shaders are switched off, a distant piece of sea floor can be missing until the player walks about ten blocks. Plain Minecraft without this mod does the same, in 5 of 6 rebuilds. It has not been seen with shaders on, in one view and 8 rebuilds.
 11. The Aggressive preset is only about 7% faster than Performance in a town, and 2 to 3% faster underwater.
 
 ### Next
