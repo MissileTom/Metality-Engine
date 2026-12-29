@@ -892,7 +892,10 @@ public final class Mc263IrisBridge {
         }
 
         String pName = pipeline.name() != null ? pipeline.name().toLowerCase(Locale.ROOT) : "";
-        int slot = handPass ? LegacyIrisRuntimePack.SLOT_HAND : mapPipelineToGbufferSlot(pName);
+        // Trimmed armour and patterned shields add the shimmer in a separate draw. Everything else paints it with the item.
+        boolean glintOnly = isGlintOnly(pName);
+        int glintFlags = glintFlags(pName);
+        int slot = handPass && !glintOnly ? LegacyIrisRuntimePack.SLOT_HAND : mapPipelineToGbufferSlot(pName);
 
         boolean isSolidTerrain = (slot == LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID);
         boolean isTranslucent = (slot == LegacyIrisRuntimePack.SLOT_WATER)
@@ -950,6 +953,13 @@ public final class Mc263IrisBridge {
             hasDynMv = true;
         }
 
+        if (glintOnly) {
+            modA *= glintStrength();
+        }
+        if (glintFlags != 0) {
+            M16_TEX0[IrisUniformLayout.GLINT_STRENGTH_ELEMENT] = glintStrength();
+        }
+
         if (!hasDynMv) {
             System.arraycopy(M16_GBUF_MV, 0, M16_DRAW_MV, 0, 16);
         }
@@ -980,7 +990,7 @@ public final class Mc263IrisBridge {
         IrisUniformLayout.writeMat4(DRAW_UBO, DRAW_OFF_TEXMAT1, M16_LIGHTMAP);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_ENTCOL, 0.0f, 0.0f, 0.0f, 0.0f);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_CHK_ALPHA, chunkOffX, chunkOffY, chunkOffZ, alphaTestRef);
-        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, 0, packedVtx);
+        IrisUniformLayout.writeIvec4(DRAW_UBO, DRAW_OFF_META, renderStage, 0, 0, packedVtx | glintFlags);
         IrisUniformLayout.writeVec4(DRAW_UBO, DRAW_OFF_COLMOD, modR, modG, modB, modA);
 
         long vb0Handle = vb0 != null ? vb0.nativeBuffer().handle() : 0L;
@@ -1151,12 +1161,26 @@ public final class Mc263IrisBridge {
         };
     }
 
+    private static boolean isGlintOnly(String pName) {
+        return pName.endsWith("/glint");
+    }
+
+    /** Draw flags for a pipeline that paints an item and its shimmer together. */
+    public static int glintFlags(String pName) {
+        if (!pName.contains("glint") || isGlintOnly(pName)) return 0;
+        return IrisUniformLayout.DRAW_GLINT | (pName.endsWith("glint_special") ? IrisUniformLayout.DRAW_GLINT_SPECIAL : 0);
+    }
+
+    private static float glintStrength() {
+        return Minecraft.getInstance().options.glintStrength().get().floatValue();
+    }
+
     public static int mapPipelineToGbufferSlot(String pName) {
         if (pName == null) return LegacyIrisRuntimePack.SLOT_TEXTURED_LIT;
         if (pName.contains("solid_terrain") || pName.contains("terrain_solid") || pName.endsWith("/solid")) {
             return LegacyIrisRuntimePack.SLOT_TERRAIN_SOLID;
         }
-        if (pName.contains("glint")) {
+        if (isGlintOnly(pName)) {
             return LegacyIrisRuntimePack.SLOT_ARMOR_GLINT;
         }
         if (pName.contains("beacon")) {

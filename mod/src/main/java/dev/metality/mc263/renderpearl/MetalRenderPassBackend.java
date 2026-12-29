@@ -97,6 +97,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
     private MetalPearlTextureView irisTex1;
     private MetalPearlSampler irisSamp1;
     private MetalPearlTextureView irisTex2;
+    private MetalPearlTextureView irisGlint;
     private MetalPearlSampler irisSamp2;
     private MetalPearlBuffer dynTransformsBuf;
     private long dynTransformsOff = 0L;
@@ -206,6 +207,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
         this.irisTex1 = null;
         this.irisSamp1 = null;
         this.irisTex2 = null;
+        this.irisGlint = null;
         this.irisSamp2 = null;
         if (shadowCaptureOnly || (irisIntercept && Mc263IrisBridge.isMainPassInterceptActive())) {
             return;
@@ -320,6 +322,8 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                 if ("Sampler2".equals(uName) || (uName == null && index == 2)) {
                     irisTex2 = texView;
                     irisSamp2 = sampler;
+                } else if ("GlintSampler".equals(uName)) {
+                    irisGlint = texView;
                 } else if ("Sampler1".equals(uName) || (uName == null && index == 1)) {
                     irisTex1 = texView;
                     irisSamp1 = sampler;
@@ -513,7 +517,7 @@ public final class MetalRenderPassBackend implements RenderPassBackend {
                 effVb0, effVb0Off,
                 effVb1, effVb1Off,
                 irisTex0, irisSamp0,
-                irisTex1, irisSamp1,
+                irisGlint != null ? irisGlint : irisTex1, irisSamp1,
                 irisTex2, irisSamp2,
                 effDyn, dynTransformsOff,
                 effTerr, terrainUniformOff,
