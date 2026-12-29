@@ -66,7 +66,8 @@ public final class IrisPropertiesAndOptionParser {
             boolean supportsColorCorrection,
             List<CustomUniformDecl> customExpressions,
             Map<String, Integer> blockIdMap,
-            Map<String, Integer> itemIdMap
+            Map<String, Integer> itemIdMap,
+            Map<String, Integer> entityIdMap
     ) {}
 
     public record ParsedMetadata(
@@ -389,7 +390,8 @@ public final class IrisPropertiesAndOptionParser {
                 supportsColorCorrection,
                 Collections.unmodifiableList(customExpressions),
                 Collections.unmodifiableMap(blockIdMap),
-                parseItemProperties(archive, effectiveDefines, optionKinds)
+                parseIdProperties(archive, "item", effectiveDefines, optionKinds),
+                parseIdProperties(archive, "entity", effectiveDefines, optionKinds)
         );
 
         return new ParsedMetadata(
@@ -403,19 +405,20 @@ public final class IrisPropertiesAndOptionParser {
         );
     }
 
-    private static Map<String, Integer> parseItemProperties(ShaderPackArchive archive,
+    /** Reads {@code item.properties} or {@code entity.properties}: "kind.number = name name ...". */
+    private static Map<String, Integer> parseIdProperties(ShaderPackArchive archive, String kind,
             Map<String, String> defines, Map<String, OptionKind> kinds) {
-        String raw = archive.readString("shaders/item.properties").orElse("");
+        String raw = archive.readString("shaders/" + kind + ".properties").orElse("");
         String active = IrisGlslPreprocessorEvaluator.preprocessProperties(
                 unfoldToNewlines(unfoldPropertyLines(raw)), defines, kinds);
         Map<String, Integer> ids = new LinkedHashMap<>();
         for (String line : active.lines().toList()) {
             String entry = line.trim();
             int eq = entry.indexOf('=');
-            if (!entry.startsWith("item.") || eq < 6) continue;
+            if (!entry.startsWith(kind + ".") || eq <= kind.length() + 1) continue;
             int id;
             try {
-                id = Integer.parseInt(entry.substring(5, eq).trim());
+                id = Integer.parseInt(entry.substring(kind.length() + 1, eq).trim());
             } catch (NumberFormatException ignored) {
                 continue;
             }
