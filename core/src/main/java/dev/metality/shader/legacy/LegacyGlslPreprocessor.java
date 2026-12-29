@@ -1027,7 +1027,9 @@ public final class LegacyGlslPreprocessor {
                 "    int _m_blkId = (_m_fmt == 1u || _m_fmt == 13u) ? _m_lookupBlockId(_m_blockProbe) : -1;",
                 "    if (_metality_DrawMeta.x == 17 && _m_extraFloat0.y > 0.5) {",
                 "        int _m_aquaticId = int(uint(_m_camInt.w) >> 16u);",
-                "        if (_m_blkId <= 0 || _m_blkId == _m_aquaticId) {",
+                // The biome tints water; glass and ice have no tint, only an even shade.
+                "        bool _m_tinted = max(max(_m_col.r, _m_col.g), _m_col.b) - min(min(_m_col.r, _m_col.g), _m_col.b) > 0.01;",
+                "        if ((_m_blkId <= 0 && _m_tinted) || _m_blkId == _m_aquaticId) {",
                 "            _m_blkId = int(_m_extraFloat0.y + 0.5);",
                 "        }",
                 "    }",

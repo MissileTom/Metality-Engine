@@ -1016,6 +1016,94 @@ public final class LegacyIrisMetalExecutionTest {
         }
     }
 
+    /**
+     * Only a tinted surface may stand in for water when a block's number is unknown. Glass has no tint.
+     * New numbers must not reach a frame that is already being drawn.
+     */
+    @Test
+    void glassIsNeverDrawnAsWater() throws Exception {
+        var shaders = Files.createDirectories(tempDir.resolve("glass/shaders"));
+        Files.writeString(shaders.resolve("block.properties"), "block.32000=water\nblock.32008=glass\n");
+        Files.writeString(shaders.resolve("gbuffers_water.vsh"),
+                "attribute vec4 mc_Entity;\nvarying float id;\nvoid main() { gl_Position = ftransform(); id = mc_Entity.x; }");
+        Files.writeString(shaders.resolve("gbuffers_water.fsh"),
+                "varying float id;\nvoid main() { gl_FragData[0] = vec4(abs(id - 32000.0) < 0.5 ? 1.0 : abs(id - 32008.0) < 0.5 ? 0.5 : 0.25,"
+                        + " 0.0, 0.0, 1.0); }");
+        Files.writeString(shaders.resolve("final.fsh"),
+                "uniform sampler2D colortex0;\nuniform float viewWidth;\nuniform float viewHeight;\n"
+                        + "void main() { gl_FragColor = texture2D(colortex0, gl_FragCoord.xy / vec2(viewWidth, viewHeight)); }");
+        new MetalRenderPearlBackend(tempDir).loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        try {
+            device.publicEngine().shaders().loadPack(tempDir.resolve("glass"), 64, 64, 1.0f);
+            var pack = device.publicEngine().activeLegacyPack();
+            assertNotNull(pack);
+            assertEquals(0, pack.failedPasses(), pack.passCompileErrors().toString());
+            assertEquals(32000, pack.waterBlockId());
+            assertEquals(1.0f, translucentTerrainRed(device, pack, 0xffe4763f, null, null), 0.02f, "blue water without a number is water");
+            assertEquals(0.25f, translucentTerrainRed(device, pack, 0xffffffff, null, null), 0.02f, "clear or stained glass is not water");
+            assertEquals(0.25f, translucentTerrainRed(device, pack, 0xffcccccc, null, null), 0.02f, "shaded glass is not water");
+            var glass = new short[256 * 128 * 256];
+            var water = new short[glass.length];
+            java.util.Arrays.fill(glass, (short) 32008);
+            java.util.Arrays.fill(water, (short) 32000);
+            for (int i = 0; i < 4; i++) {
+                assertEquals(0.5f, translucentTerrainRed(device, pack, 0xffffffff, glass, water), 0.02f,
+                        "a frame keeps the numbers it started with");
+                assertEquals(1.0f, translucentTerrainRed(device, pack, 0xffffffff, water, glass), 0.02f,
+                        "the next frame has the newest numbers");
+            }
+        } finally {
+            device.close();
+        }
+    }
+
+    /** Draws one translucent terrain quad with an ABGR vertex colour and returns the red in its middle. */
+    private static float translucentTerrainRed(MetalDeviceBackend device, LegacyIrisRuntimePack pack, int colour,
+                                               short[] numbers, short[] nextNumbers) {
+        final int w = 64, h = 64;
+        var gpu = device.metalDevice();
+        var ffm = gpu.ffm();
+        int usage = MetalityFFM.TEX_USAGE_RENDER_TARGET | MetalityFFM.TEX_USAGE_SAMPLED;
+        try (var color = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_RGBA16_FLOAT, usage);
+             var depth = gpu.createTexture(w, h, 1, MetalityFFM.FORMAT_DEPTH32_FLOAT, usage);
+             var white = createSolidTestTexture(gpu, (byte) 255, (byte) 255, (byte) 255, (byte) 255);
+             var quad = gpu.createBuffer(4L * 28L, true);
+             var indices = createQuadIndexBuffer(gpu);
+             var readback = gpu.createBuffer((long) w * h * 8L, false);
+             var arena = Arena.ofConfined()) {
+            var bytes = ByteBuffer.allocateDirect(4 * 28).order(ByteOrder.nativeOrder());
+            float[][] corners = {{-4f, -3.5f, -5f, 0f, 1f}, {-4f, 0.5f, -5f, 0f, 0f}, {4f, 0.5f, -5f, 1f, 0f}, {4f, -3.5f, -5f, 1f, 1f}};
+            for (float[] c : corners) {
+                bytes.putFloat(c[0]).putFloat(c[1]).putFloat(c[2]).putInt(colour).putFloat(c[3]).putFloat(c[4]);
+                bytes.putShort((short) 240).putShort((short) 240);
+            }
+            quad.writeBytes(bytes.flip(), 0L);
+            var frame = arena.allocate(2192L, 16L);
+            var draw = arena.allocate(512L, 16L);
+            populateTestUniforms(frame, draw, w, h);
+            IrisUniformLayout.writeVec4(frame, 1040, 0f, pack.waterBlockId(), 1024f, 512f);
+            IrisUniformLayout.writeIvec4(draw, 480, 17, 0, 0, 1 | (7 << 8));
+            gpu.beginFrame();
+            if (numbers != null) {
+                IrisUniformLayout.writeIvec4(frame, 1152, -64, 32, -64, 1);
+                pack.uploadBlockIdGrid(-64, 32, -64, numbers);
+            }
+            pack.frameBegin(MemorySegment.NULL, w, h, frame);
+            assertTrue(pack.gbufferBeginDraw(LegacyIrisRuntimePack.SLOT_WATER,
+                    MetalityFFM.DEPTH_GREATER, true, MetalityFFM.CULL_NONE, false, MetalityFFM.BLEND_OPAQUE, draw,
+                    quad.handle(), 0L, 0L, 0L, white.handle(), 0L, white.handle(), 0L, 0L));
+            ffm.cmdDrawIndexedInstanced(gpu.nativeContext(), indices.handle(), 0L, 6, false, 1, 0, 0);
+            if (nextNumbers != null) pack.uploadBlockIdGrid(-64, 32, -64, nextNumbers);
+            ffm.cmdEndRenderPass(gpu.nativeContext());
+            pack.executeDeferred();
+            pack.executeCompositeAndFinal(color.handle(), depth.handle());
+            ffm.cmdCopyTextureToBuffer(gpu.nativeContext(), color.handle(), readback.handle(), 0L, w * 8, w, h);
+            assertTrue(gpu.waitFrameComplete(gpu.endFrame(false), 5000L));
+            return Float.float16ToFloat(readback.cpuSegment().get(ValueLayout.JAVA_SHORT, ((h * 5L / 8) * w + w / 2) * 8L));
+        }
+    }
+
     private static MetalGpuTexture createHalfRedHalfTransparentEntityTex(MetalGpuDevice gpu) {
         MetalGpuTexture tex = gpu.createTexture(16, 16, 1, MetalityFFM.FORMAT_RGBA8_UNORM, MetalityFFM.TEX_USAGE_SAMPLED);
         ByteBuffer px = ByteBuffer.allocateDirect(16 * 16 * 4);

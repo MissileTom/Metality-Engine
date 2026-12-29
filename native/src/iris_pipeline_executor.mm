@@ -256,7 +256,11 @@ struct MetalityIrisPackImpl {
     id<MTLBuffer> frame_ubo_ring[kIrisRingSlots] = {nil, nil, nil};
     id<MTLBuffer> active_frame_ubo = nil;
     id<MTLBuffer> dummy_zero_buf = nil;
-    id<MTLBuffer> block_id_grid_buf = nil;
+    // A frame reads the block numbers it began with. An upload fills a buffer no unfinished frame uses.
+    id<MTLBuffer> block_id_grid[kIrisRingSlots] = {nil, nil, nil};
+    uint64_t block_id_grid_last_frame[kIrisRingSlots] = {0, 0, 0};
+    uint32_t block_id_grid_newest = 0;
+    id<MTLBuffer> active_block_id_grid = nil;
 
     id<MTLRenderPipelineState> depth_sync_pso = nil;
     id<MTLDepthStencilState> depth_sync_dss = nil;
@@ -960,8 +964,10 @@ MetalityIrisPackHandle metality_iris_pack_create(
         p->dummy_zero_buf = [ctx->device newBufferWithLength:65536 options:MTLResourceStorageModeShared];
         std::memset(p->dummy_zero_buf.contents, 0, 65536);
 
-        p->block_id_grid_buf = [ctx->device newBufferWithLength:kIrisBlockGridBytes options:MTLResourceStorageModeShared];
-        std::memset(p->block_id_grid_buf.contents, 0, kIrisBlockGridBytes);
+        // The other buffers are made only when an upload meets a frame still being drawn.
+        p->block_id_grid[0] = [ctx->device newBufferWithLength:kIrisBlockGridBytes options:MTLResourceStorageModeShared];
+        std::memset(p->block_id_grid[0].contents, 0, kIrisBlockGridBytes);
+        p->active_block_id_grid = p->block_id_grid[0];
 
         // Depth sync shader (Std-Z -> Reversed-Z)
         MTLCompileOptions* opts = [[MTLCompileOptions alloc] init];
@@ -1179,9 +1185,29 @@ void metality_iris_pack_upload_block_id_grid(
     int32_t /*origin_z*/,
     const uint16_t* ids_256x128x256
 ) {
-    (void)ctx;
-    if (!pack || !pack->block_id_grid_buf || !ids_256x128x256) return;
-    std::memcpy(pack->block_id_grid_buf.contents, ids_256x128x256, kIrisBlockGridBytes);
+    if (!ctx || !ctx->device || !pack || !ids_256x128x256) return;
+    @autoreleasepool {
+        const uint64_t done = ctx->frame_event ? ctx->frame_event.signaledValue : 0u;
+        // Prefer a finished buffer, then a new one. If every buffer is busy, replace the one used longest ago:
+        // its command buffer keeps the old memory alive, so nothing waits and the newest numbers always win.
+        uint32_t slot = kIrisRingSlots;
+        for (uint32_t i = 0; i < kIrisRingSlots && slot == kIrisRingSlots; ++i) {
+            if (pack->block_id_grid[i] && pack->block_id_grid_last_frame[i] <= done) slot = i;
+        }
+        if (slot == kIrisRingSlots) {
+            slot = 0u;
+            for (uint32_t i = 0; i < kIrisRingSlots; ++i) {
+                if (!pack->block_id_grid[i]) { slot = i; break; }
+                if (pack->block_id_grid_last_frame[i] < pack->block_id_grid_last_frame[slot]) slot = i;
+            }
+            id<MTLBuffer> fresh = [ctx->device newBufferWithLength:kIrisBlockGridBytes options:MTLResourceStorageModeShared];
+            if (!fresh) return;
+            pack->block_id_grid[slot] = fresh;
+            pack->block_id_grid_last_frame[slot] = 0u;
+        }
+        std::memcpy(pack->block_id_grid[slot].contents, ids_256x128x256, kIrisBlockGridBytes);
+        pack->block_id_grid_newest = slot;
+    }
 }
 
 bool metality_iris_pack_has_shadow_shader(MetalityIrisPackHandle pack) {
@@ -1212,6 +1238,8 @@ bool metality_iris_frame_begin(
         const uint32_t slot = static_cast<uint32_t>(ctx->current_frame_id % kIrisRingSlots);
         pack->active_frame_ubo = pack->frame_ubo_ring[slot] ? pack->frame_ubo_ring[slot] : pack->dummy_zero_buf;
         std::memcpy(pack->active_frame_ubo.contents, frame_u, sizeof(MetalityIrisFrameUniforms));
+        pack->active_block_id_grid = pack->block_id_grid[pack->block_id_grid_newest];
+        pack->block_id_grid_last_frame[pack->block_id_grid_newest] = ctx->current_frame_id;
 
         pack->in_shadow_phase = false;
         pack->shadow_cleared_this_frame = false;
@@ -1396,7 +1424,7 @@ bool metality_iris_shadow_begin_draw(
         ctx->iris_last_draw_u = *draw_u;
         ctx->iris_draw_active = true;
 
-        id<MTLBuffer> grid_buf = pack->block_id_grid_buf ? pack->block_id_grid_buf : pack->dummy_zero_buf;
+        id<MTLBuffer> grid_buf = pack->active_block_id_grid;
         [enc setVertexBuffer:grid_buf offset:0 atIndex:18];
         [enc setFragmentBuffer:grid_buf offset:0 atIndex:18];
 
@@ -1577,7 +1605,7 @@ bool metality_iris_gbuffer_begin_draw(
         ctx->iris_last_draw_u = *draw_u;
         ctx->iris_draw_active = true;
 
-        id<MTLBuffer> grid_buf = pack->block_id_grid_buf ? pack->block_id_grid_buf : pack->dummy_zero_buf;
+        id<MTLBuffer> grid_buf = pack->active_block_id_grid;
         [enc setVertexBuffer:grid_buf offset:0 atIndex:18];
         [enc setFragmentBuffer:grid_buf offset:0 atIndex:18];
 
