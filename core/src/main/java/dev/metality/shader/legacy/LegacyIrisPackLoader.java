@@ -221,17 +221,20 @@ public final class LegacyIrisPackLoader {
                 spi.transpileLegacyGlslToMsl(label + "_fs", ShaderStage.FRAGMENT, fs.preprocessedGlsl(), solidHsr, false)));
     }
 
-    /** Fills the text and translation caches for a dimension without touching Metal. Stops early once it is not wanted. */
-    public static void warmUp(Path pack, Map<String, String> options, int dimension, PreparedPackCache prepared,
-                              GlslSpirvTranspilerSpi spi, java.util.function.BooleanSupplier wanted) throws IOException {
+    /** Fills the text and translation caches for a dimension without touching Metal. False once the gate is closed. */
+    public static boolean warmUp(Path pack, Map<String, String> options, int dimension, PreparedPackCache prepared,
+                              GlslSpirvTranspilerSpi spi, WarmUpGate gate) throws IOException {
         try (ShaderPackArchive archive = ShaderPackArchive.open(pack); PassWorkers one = new PassWorkers(1)) {
             PreparedPack text = prepared.resolve(pack, options, dimension, () -> prepareAll(archive, options, dimension, one));
             for (PreparedPass pass : text.passes()) {
-                if (!wanted.getAsBoolean()) return;
-                PendingPass job = schedule(one, spi, pass);
-                job.solid.get();
-                if (job.cutout != null) job.cutout.get();
+                boolean translated = gate.run(() -> {
+                    PendingPass job = schedule(one, spi, pass);
+                    job.solid.get();
+                    if (job.cutout != null) job.cutout.get();
+                });
+                if (!translated) return false;
             }
+            return true;
         }
     }
 
