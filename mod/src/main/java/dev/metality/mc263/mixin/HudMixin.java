@@ -1,9 +1,11 @@
 package dev.metality.mc263.mixin;
 
 import dev.metality.mc263.gui.MetalityTelemetryHud;
+import dev.metality.mc263.shader.Mc263IrisBridge;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.Hud;
+import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -28,6 +30,13 @@ public abstract class HudMixin {
     private void metality$renderTelemetryHud(GuiGraphicsExtractor graphics, CallbackInfo ci) {
         if (!this.isHidden && !this.minecraft.getDebugOverlay().showDebugScreen()) {
             MetalityTelemetryHud.extractRenderState(graphics, this.minecraft);
+        }
+    }
+
+    @Inject(method = "extractVignette", at = @At("HEAD"), cancellable = true)
+    private void metality$skipVignette(GuiGraphicsExtractor graphics, Entity camera, CallbackInfo ci) {
+        if (Mc263IrisBridge.shouldDisableVignette()) {
+            ci.cancel();
         }
     }
 }

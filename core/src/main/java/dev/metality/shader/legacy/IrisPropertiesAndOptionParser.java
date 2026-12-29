@@ -58,6 +58,8 @@ public final class IrisPropertiesAndOptionParser {
             boolean cloudsOff,
             boolean oldLighting,
             boolean separateAo,
+            boolean vignette,
+            boolean underwaterOverlay,
             boolean shadowEntities,
             boolean shadowBlockEntities,
             boolean shadowPlayer,
@@ -261,6 +263,8 @@ public final class IrisPropertiesAndOptionParser {
         boolean cloudsOff = false;
         boolean oldLighting = true;
         boolean separateAo = true;
+        boolean vignette = false;
+        boolean underwaterOverlay = false;
         boolean shadowEntities = true;
         boolean shadowBlockEntities = true;
         boolean shadowPlayer = true;
@@ -347,6 +351,10 @@ public final class IrisPropertiesAndOptionParser {
                 oldLighting = "true".equalsIgnoreCase(val);
             } else if ("separateAo".equals(key)) {
                 separateAo = "true".equalsIgnoreCase(val);
+            } else if ("vignette".equals(key)) {
+                vignette = "true".equalsIgnoreCase(val);
+            } else if ("underwaterOverlay".equals(key)) {
+                underwaterOverlay = "true".equalsIgnoreCase(val);
             } else if ("shadowEntities".equals(key)) {
                 shadowEntities = "true".equalsIgnoreCase(val);
             } else if ("shadowBlockEntities".equals(key)) {
@@ -382,6 +390,8 @@ public final class IrisPropertiesAndOptionParser {
                 cloudsOff,
                 oldLighting,
                 separateAo,
+                vignette,
+                underwaterOverlay,
                 shadowEntities,
                 shadowBlockEntities,
                 shadowPlayer,

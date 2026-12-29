@@ -783,6 +783,7 @@ public final class LegacyGlslPreprocessor {
             header.append("}\n");
             header.append("vec3 _m_f3(uint w) { return vec3(uintBitsToFloat(_vboWords[w]), uintBitsToFloat(_vboWords[w + 1u]), uintBitsToFloat(_vboWords[w + 2u])); }\n");
             header.append("vec2 _m_f2(uint w) { return vec2(uintBitsToFloat(_vboWords[w]), uintBitsToFloat(_vboWords[w + 1u])); }\n");
+            header.append("bool _m_holdsWater = false;\n");
             header.append("int _m_lookupBlockId(vec3 worldPos) {\n");
             header.append("    if (_m_voxelGridInfo.w == 0) return -1;\n");
             header.append("    ivec3 rel = ivec3(floor(worldPos)) - _m_voxelGridInfo.xyz;\n");
@@ -790,6 +791,9 @@ public final class LegacyGlslPreprocessor {
             header.append("    uint idx = uint((rel.y * 256 + rel.z) * 256 + rel.x);\n");
             header.append("    uint word = _gridWords[idx >> 1u];\n");
             header.append("    uint id16 = ((idx & 1u) != 0u) ? (word >> 16u) : (word & 0xFFFFu);\n");
+            // The top bit marks a block that also holds water, such as wet stairs.
+            header.append("    _m_holdsWater = (id16 & 0x8000u) != 0u;\n");
+            header.append("    id16 &= 0x7FFFu;\n");
             header.append("    return (id16 == 0u) ? -1 : int(id16);\n");
             header.append("}\n");
         }
@@ -1029,7 +1033,7 @@ public final class LegacyGlslPreprocessor {
                 "        int _m_aquaticId = int(uint(_m_camInt.w) >> 16u);",
                 // The biome tints water; glass and ice have no tint, only an even shade.
                 "        bool _m_tinted = max(max(_m_col.r, _m_col.g), _m_col.b) - min(min(_m_col.r, _m_col.g), _m_col.b) > 0.01;",
-                "        if ((_m_blkId <= 0 && _m_tinted) || _m_blkId == _m_aquaticId) {",
+                "        if (((_m_blkId <= 0 || _m_holdsWater) && _m_tinted) || _m_blkId == _m_aquaticId) {",
                 "            _m_blkId = int(_m_extraFloat0.y + 0.5);",
                 "        }",
                 "    }",

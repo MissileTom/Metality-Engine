@@ -1600,6 +1600,13 @@ public final class Mc263ChunkAdapter {
         return stateIdToIrisBlockIdCache;
     }
 
+    /** Sets the top bit for a block that also holds water, so its water is not drawn with the block's own number. */
+    static int markWater(BlockState state, int id) {
+        boolean holdsWater = state.getFluidState().isSourceOfType(net.minecraft.world.level.material.Fluids.WATER)
+                && !(state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock);
+        return holdsWater ? id | 0x8000 : id;
+    }
+
     private static int lookupIrisIdFast(BlockState state, int[] cache, Map<String, Integer> blockIdMap) {
         int rawId = Block.getId(state);
         if (rawId >= 0 && rawId < cache.length) {
@@ -1620,6 +1627,7 @@ public final class Mc263ChunkAdapter {
                 resolved = id;
             }
         }
+        resolved = markWater(state, resolved);
         if (rawId >= 0 && rawId < cache.length) {
             cache[rawId] = resolved;
         }
