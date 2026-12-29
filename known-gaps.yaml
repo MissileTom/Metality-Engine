@@ -19,13 +19,19 @@ gaps:
     status: open
   - id: dh-in-game-proof
     standard: tests-first
-    what: The DH path is proven by unit and Metal execution tests only. No in-game run against the paired Pumpkin server, no Iris comparison, no culling/winding check on real DH geometry.
-    why_deferred: Disk below 8 GB stopped the local server build; Tom then stopped server builds and game launches for this session.
+    what: The DH path is checked in game offline in singleplayer only (eight headings, render distance 8). No in-game run against a paired Pumpkin server, no Iris comparison.
+    why_deferred: Needs a paired local server build and matching Iris captures.
     raised: 2026-12-29
     status: open
   - id: dh-docs
     standard: nothing-lost
     what: docs/UNBOUND.md item 9 and requirement R08 still say Distant Horizons is unsupported and must not ship.
-    why_deferred: Changing the shipped scope is Tom's decision; flagged to Codex for integration.
+    why_deferred: Changing the shipped scope is the maintainer's decision.
+    raised: 2026-12-29
+    status: open
+  - id: dh-near-far-seam
+    standard: diff-matches-design
+    what: Where loaded chunks end, the water has gaps and pale side walls show under DH terrain. Seen in game at render distance 8.
+    why_deferred: Present before the sky order fix and separate from it; cause not yet investigated.
     raised: 2026-12-29
     status: open
