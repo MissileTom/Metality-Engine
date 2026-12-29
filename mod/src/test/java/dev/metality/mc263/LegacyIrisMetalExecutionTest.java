@@ -107,6 +107,36 @@ public final class LegacyIrisMetalExecutionTest {
         }
     }
 
+    @Test
+    void theOtherDimensionsAreTranslatedBeforeTheFirstVisit() throws Exception {
+        new MetalRenderPearlBackend(tempDir).loadLibrary();
+        var device = new MetalDeviceBackend(tempDir, new GpuDebugOptions(0, false, false, false, false));
+        try {
+            var pack = tempDir.resolve("three-worlds");
+            for (int id : new int[] {-1, 0, 1}) {
+                var world = Files.createDirectories(pack.resolve("shaders/world" + id));
+                Files.writeString(world.resolve("gbuffers_basic.vsh"), "void main() { gl_Position = ftransform(); }");
+                Files.writeString(world.resolve("gbuffers_basic.fsh"), "void main() { gl_FragColor = vec4(" + id + ".0); }");
+                Files.writeString(world.resolve("final.fsh"), "void main() { gl_FragColor = vec4(" + id + ".5); }");
+            }
+            var gpu = device.metalDevice();
+            var compiler = new RecordingCompiler(gpu.glslTranspilerSpi().orElseThrow(), true);
+            gpu.registerGlslTranspilerSpi(compiler);
+            var manager = device.publicEngine().nativeShaders();
+            manager.loadPack(pack, 64, 64, 1f);
+            manager.awaitWarmUp();
+            var early = java.util.Set.copyOf(compiler.sources.keySet());
+            for (int dimension : new int[] {-1, 1}) {
+                compiler.sources.clear();
+                manager.selectLegacyDimension(dimension, 64, 64);
+                assertFalse(compiler.sources.isEmpty());
+                assertTrue(early.containsAll(compiler.sources.keySet()), "dimension " + dimension + " was translated on arrival");
+            }
+        } finally {
+            device.close();
+        }
+    }
+
     private static final class RecordingCompiler implements GlslSpirvTranspilerSpi {
         private final GlslSpirvTranspilerSpi delegate;
         private final boolean concurrent;

@@ -221,6 +221,20 @@ public final class LegacyIrisPackLoader {
                 spi.transpileLegacyGlslToMsl(label + "_fs", ShaderStage.FRAGMENT, fs.preprocessedGlsl(), solidHsr, false)));
     }
 
+    /** Fills the text and translation caches for a dimension without touching Metal. Stops early once it is not wanted. */
+    public static void warmUp(Path pack, Map<String, String> options, int dimension, PreparedPackCache prepared,
+                              GlslSpirvTranspilerSpi spi, java.util.function.BooleanSupplier wanted) throws IOException {
+        try (ShaderPackArchive archive = ShaderPackArchive.open(pack); PassWorkers one = new PassWorkers(1)) {
+            PreparedPack text = prepared.resolve(pack, options, dimension, () -> prepareAll(archive, options, dimension, one));
+            for (PreparedPass pass : text.passes()) {
+                if (!wanted.getAsBoolean()) return;
+                PendingPass job = schedule(one, spi, pass);
+                job.solid.get();
+                if (job.cutout != null) job.cutout.get();
+            }
+        }
+    }
+
     public static LoadedLegacyPack load(
             MetalGpuDevice gpuDevice,
             Path packRootOrZip,

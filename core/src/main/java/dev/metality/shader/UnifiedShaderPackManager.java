@@ -20,6 +20,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 雙軌光影統一調度器：
@@ -29,6 +31,8 @@ import java.util.Optional;
  * </ul>
  */
 public final class UnifiedShaderPackManager implements ShaderPackService, AutoCloseable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(UnifiedShaderPackManager.class);
 
     private final MetalGpuDevice gpuDevice;
     private final AperturePackManager apertureManager;
@@ -42,6 +46,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
 
     private final PreparedPackCache preparedText = new PreparedPackCache();
     private int legacyDimension;
+    private Thread warmUp;
     private Path lastPackPath;
     private int lastWidth;
     private int lastHeight;
@@ -75,6 +80,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
         Map<String, String> requested = optionOverrides == null
                 ? new LinkedHashMap<>() : new LinkedHashMap<>(optionOverrides);
         // An explicit load or reload always reads the pack again. Only dimension changes reuse text.
+        stopWarmUp();
         preparedText.clear();
         ActivePackInfo loaded = loadCandidate(packRootOrZip, screenWidth, screenHeight, internalScale, requested, legacyDimension);
         this.lastPackPath = packRootOrZip;
@@ -82,6 +88,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
         this.lastHeight = screenHeight;
         this.lastScale = internalScale;
         this.lastOverrides = requested;
+        if (activeLegacyPack != null) startWarmUp();
         return loaded;
     }
 
@@ -141,6 +148,7 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
 
     @Override
     public synchronized void unloadPack() {
+        stopWarmUp();
         apertureManager.unloadPack();
         closeActiveLegacyPack();
         preparedText.clear();
@@ -148,6 +156,36 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
         this.activeOptions = List.of();
         this.activeProfiles = List.of();
         this.activeFormat = ShaderPackFormat.UNKNOWN;
+    }
+
+    /** Prepares and translates the other dimensions' shader text on one quiet thread, so the first visit finds it ready. */
+    private void startWarmUp() {
+        var spi = gpuDevice.glslTranspilerSpi().orElse(null);
+        if (spi == null || !spi.supportsConcurrentTranslation()) return;
+        Path pack = lastPackPath;
+        Map<String, String> options = Map.copyOf(lastOverrides);
+        int current = legacyDimension;
+        warmUp = Thread.ofPlatform().daemon().name("Metality dimension warm-up").priority(Thread.MIN_PRIORITY).unstarted(() -> {
+            for (int dimension : new int[] {0, -1, 1}) {
+                if (dimension == current) continue;
+                try {
+                    LegacyIrisPackLoader.warmUp(pack, options, dimension, preparedText, spi,
+                            () -> !Thread.currentThread().isInterrupted());
+                } catch (Exception e) {
+                    // The visit itself reports a broken dimension. Nothing incomplete was stored.
+                    LOGGER.debug("Warm-up of dimension {} stopped", dimension, e);
+                }
+            }
+        });
+        warmUp.start();
+    }
+
+    private void stopWarmUp() {
+        if (warmUp != null) warmUp.interrupt();
+    }
+
+    public void awaitWarmUp() throws InterruptedException {
+        if (warmUp != null) warmUp.join();
     }
 
     private void closeActiveLegacyPack() {
@@ -331,6 +369,12 @@ public final class UnifiedShaderPackManager implements ShaderPackService, AutoCl
 
     @Override
     public void close() {
+        stopWarmUp();
+        try {
+            awaitWarmUp(); // it may be inside the native translator
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         closeActiveLegacyPack();
         liveComposer.close();
         apertureManager.close();
