@@ -26,7 +26,7 @@ In the Modrinth App, open **Settings**, then **Syncing**, and look at **Sync gam
 
 1. Click **Create new instance**, then **Upload a modpack**, and pick the `.mrpack` file you were given. Do not add it to a profile you already have.
 2. A warning lists files it does not recognise. It should name only `metality-mc26.4.1-….jar`. Choose **Install anyway**. If it names anything else, choose **Don't install** and tell us. We have not tested "Sandbox and install".
-3. **Only on a Mac with 8 GB of memory:** open the new profile's settings, then **Java and memory**, turn on custom memory and set it to about 2560 MB. The game itself needs about 2.7 GB more on top of this number, so a large value makes a small Mac slow. A Mac with 16 GB or more needs no change. (Apple menu, then About This Mac, shows the memory.) We worked this out from measurements on the bigger Mac and have not tried it on a small one.
+3. **Only on a Mac with 8 GB of memory:** open the new profile's settings, then **Java and memory**, turn on custom memory and set it to about 2560 MB. The whole game then uses nearly 5 GB, so close other apps. A Mac with 16 GB or more needs no change. (Apple menu, then About This Mac, shows the memory.) With this value the Performance pack ran as fast as with more memory in a 9 minute test, but on the bigger Mac. Nobody has tried a small one yet.
 
 ## First start
 
