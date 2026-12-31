@@ -1,12 +1,16 @@
 package dev.metality.mc263.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dev.metality.mc263.shader.Mc263EntityShadowRecorder;
 import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.mc263.shader.Mc263ShaderRuntime;
+import dev.metality.mc263.shader.ShadowSectionSource;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.extract.LevelExtractor;
@@ -36,6 +40,19 @@ public abstract class LevelExtractorMixin {
 
     @Shadow
     protected abstract EntityRenderState extractEntity(Entity entity, float partialTick);
+
+    /** The game builds only what the camera sees. A shadow needs its caster built too. */
+    @ModifyExpressionValue(method = "extract", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/LevelRenderer;visibleSections()Lit/unimi/dsi/fastutil/objects/ObjectArrayList;"))
+    private ObjectArrayList<SectionRenderDispatcher.RenderSection> metality$buildShadowSections(
+            ObjectArrayList<SectionRenderDispatcher.RenderSection> visible) {
+        var casters = ((ShadowSectionSource) this.minecraft.levelRenderer).metality$casterSections();
+        if (casters.isEmpty()) return visible;
+        var all = new ObjectArrayList<SectionRenderDispatcher.RenderSection>(visible.size() + casters.size());
+        all.addAll(visible);
+        all.addAll(casters);
+        return all;
+    }
 
     @Inject(method = "extractVisibleEntities", at = @At("RETURN"))
     private void metality$captureFirstPersonEntityState(

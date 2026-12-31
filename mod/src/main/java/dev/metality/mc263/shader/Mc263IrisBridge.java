@@ -285,16 +285,20 @@ public final class Mc263IrisBridge {
     }
 
     public static boolean beginRealShadowPass() {
+        shadowPassActive = drawsShadowMap();
+        return shadowPassActive;
+    }
+
+    private static boolean drawsShadowMap() {
         LegacyIrisRuntimePack pack = activeFramePack;
-        if (!mainPassInterceptActive || pack == null || !pack.isReady() || !pack.hasShadowShader()) {
-            shadowPassActive = false;
-            return false;
-        }
-        if (dimensionIsNonOverworld(Minecraft.getInstance().level)) {
-            shadowPassActive = false;
-            return false;
-        }
-        shadowPassActive = true;
+        return mainPassInterceptActive && pack != null && pack.isReady() && pack.hasShadowShader()
+                && !dimensionIsNonOverworld(Minecraft.getInstance().level);
+    }
+
+    /** Aims {@code sections} at this frame's sun or moon. False when the frame draws no shadow map. */
+    public static boolean aimShadowSections(IrisShadowSections sections, CameraRenderState camera) {
+        if (!drawsShadowMap()) return false;
+        sections.set(camera.projectionMatrix, camera.viewRotationMatrix, SHAD_MV, activeFramePack.shadowDistance());
         return true;
     }
 

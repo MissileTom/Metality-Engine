@@ -25,7 +25,7 @@ final class ShaderPackCompatibilityTest {
 
     @Test
     void acceptsBeta2Abi2ManifestAndRejectsMismatches() {
-        assertEquals("0.2.0-alpha.3", ShaderPackCompatibility.engineVersion());
+        assertEquals("0.2.0-alpha.4", ShaderPackCompatibility.engineVersion());
         assertEquals(2, ShaderPackCompatibility.currentShaderAbi());
 
         var beta2Ok = ShaderPackCompatibility.evaluateManifestJson("""

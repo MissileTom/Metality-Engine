@@ -44,6 +44,7 @@ Each was seen in the game beside Iris, in one to three runs.
 - Water has the right brightness beside higher blocks and inside stairs, slabs and chests.
 - The corners of the screen no longer darken at night, and Minecraft's blue picture is gone under water. The pack asks for both.
 - Every block state has the pack's own number, as on Iris: 37,839 of 37,840 match, and the last is air. Lit lamps, furnaces, candles, glow berries and tall plants now look right.
+- Turning no longer removes shadows. Blocks out of view still shade the ground you can see. Before, only the blocks on screen were drawn into the shadow map.
 - View bobbing and the tilt when hurt move the land, chests, mobs and lighting together. Before, the lighting tilted alone and the picture warped.
 - Leads are whole. End crystals have their white core. Darkness has the right strength.
 - Shaders for the Nether and the End are now compiled in the background before the first visit. Quitting takes under a second.

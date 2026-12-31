@@ -1,5 +1,8 @@
 package dev.metality.mc263.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -11,31 +14,37 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.metality.mc263.bench.MetalityFrameProfiler;
 import dev.metality.mc263.dh.FarTerrainOrder;
+import dev.metality.mc263.shader.IrisShadowSections;
 import dev.metality.mc263.shader.Mc263EntityShadowRecorder;
 import dev.metality.mc263.shader.Mc263IrisBridge;
 import dev.metality.mc263.shader.Mc263ShaderRuntime;
+import dev.metality.mc263.shader.ShadowSectionSource;
 import dev.metality.mc263.world.Mc263ChunkAdapter;
-import java.util.Optional;
-import java.util.OptionalDouble;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.WeatherEffectRenderer;
 import net.minecraft.client.renderer.WorldBorderRenderer;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
-import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fStack;
+import org.joml.Matrix4fc;
 import org.joml.Vector4f;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -44,12 +53,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalDouble;
+
 /**
  * 攔截 Minecraft 26.3 {@link LevelRenderer#render} 返回點，在繪製 HUD 與 Benchmark Readback 前
  * 執行 Metality Apple Silicon 即時多通道 HDR 世界光影合成。
  */
 @Mixin(LevelRenderer.class)
-public abstract class LevelRendererMixin {
+public abstract class LevelRendererMixin implements ShadowSectionSource {
 
     @Shadow
     @Final
@@ -89,6 +102,9 @@ public abstract class LevelRendererMixin {
     @Shadow
     private GpuSampler chunkLayerSampler;
 
+    @Shadow
+    private ViewArea viewArea;
+
     @Unique
     private final FarTerrainOrder metality$farTerrainOrder = new FarTerrainOrder();
 
@@ -106,6 +122,8 @@ public abstract class LevelRendererMixin {
     private void metality$onResetLevelRenderData(CallbackInfo ci) {
         Mc263ChunkAdapter.invalidateAllSections();
         Mc263ShaderRuntime.resetTemporalHistory();
+        metality$casterSections.clear();
+        metality$casterChunks = null;
     }
 
     @Inject(method = "render", at = @At("HEAD"))
@@ -129,6 +147,58 @@ public abstract class LevelRendererMixin {
         if (Mc263IrisBridge.isMainPassInterceptActive()) {
             metality$prepareShadowCasters(cameraRenderState);
         }
+    }
+
+    @Unique
+    private final IrisShadowSections metality$shadowSections = new IrisShadowSections();
+
+    /** The sections drawn into the shadow map, which the game must also keep built. */
+    @Unique
+    private final ObjectArrayList<SectionRenderDispatcher.RenderSection> metality$casterSections = new ObjectArrayList<>();
+
+    @Unique
+    private ChunkSectionsToRender metality$casterChunks;
+
+    @Unique
+    private boolean metality$groupingCasters;
+
+    @Override
+    public List<SectionRenderDispatcher.RenderSection> metality$casterSections() {
+        return metality$casterSections;
+    }
+
+    @WrapOperation(method = "render", at = {
+            @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;prepareChunkRenders(Lorg/joml/Matrix4fc;Z)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;"),
+            @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;prepareChunkRendersIndirect(Lorg/joml/Matrix4fc;Z)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;")
+    })
+    private ChunkSectionsToRender metality$prepareShadowSections(
+            LevelRenderer self, Matrix4fc modelView, boolean flag, Operation<ChunkSectionsToRender> original) {
+        ChunkSectionsToRender visible = original.call(self, modelView, flag);
+        CameraRenderState camera = levelRenderState.cameraRenderState;
+        metality$casterChunks = null;
+        metality$casterSections.clear();
+        if (viewArea == null || !Mc263IrisBridge.aimShadowSections(metality$shadowSections, camera)) return visible;
+        for (var section : viewArea.getSections()) {
+            BlockPos corner = section.getRenderOrigin();
+            if (metality$shadowSections.casts((float) (corner.getX() + 8 - camera.pos.x),
+                    (float) (corner.getY() + 8 - camera.pos.y), (float) (corner.getZ() + 8 - camera.pos.z))) {
+                metality$casterSections.add(section);
+            }
+        }
+        metality$groupingCasters = true;
+        try {
+            metality$casterChunks = original.call(self, modelView, flag);
+        } finally {
+            metality$groupingCasters = false;
+        }
+        return visible;
+    }
+
+    @ModifyExpressionValue(method = "extractSectionDrawGroups", at = @At(value = "FIELD", opcode = Opcodes.GETFIELD,
+            target = "Lnet/minecraft/client/renderer/LevelRenderer;visibleSections:Lit/unimi/dsi/fastutil/objects/ObjectArrayList;"))
+    private ObjectArrayList<SectionRenderDispatcher.RenderSection> metality$groupShadowSections(
+            ObjectArrayList<SectionRenderDispatcher.RenderSection> visible) {
+        return metality$groupingCasters ? metality$casterSections : visible;
     }
 
     @Unique
@@ -170,15 +240,16 @@ public abstract class LevelRendererMixin {
             boolean improvedFog,
             CallbackInfo ci
     ) {
-        if (chunkSections != null && renderPass != null && Mc263IrisBridge.beginRealShadowPass()) {
+        ChunkSectionsToRender casters = metality$casterChunks;
+        if (casters != null && renderPass != null && Mc263IrisBridge.beginRealShadowPass()) {
             try {
                 GpuTextureView blockAtlas = this.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
-                chunkSections.renderGroup(ChunkSectionLayerGroup.OPAQUE, renderPass, this.chunkLayerSampler, blockAtlas, fogTextures, false, improvedFog);
+                casters.renderGroup(ChunkSectionLayerGroup.OPAQUE, renderPass, this.chunkLayerSampler, blockAtlas, fogTextures, false, improvedFog);
                 if (metality$casterFrame != null) {
                     FeatureRenderDispatcher.renderAllFeatures(renderPass, metality$casterFrame);
                 }
                 Mc263IrisBridge.snapshotOpaqueShadowDepth();
-                chunkSections.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, renderPass, this.chunkLayerSampler, blockAtlas, fogTextures, false, improvedFog);
+                casters.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, renderPass, this.chunkLayerSampler, blockAtlas, fogTextures, false, improvedFog);
             } finally {
                 Mc263IrisBridge.endRealShadowPass();
             }
