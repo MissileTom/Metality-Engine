@@ -1,9 +1,13 @@
 package dev.metality.mc263.shader;
 
+import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
+
+import java.util.function.LongPredicate;
 
 /**
  * Which 16-block sections are drawn into the sun shadow map: every one whose shadow can land in view.
@@ -39,6 +43,20 @@ public final class IrisShadowSections {
             float nearest = side.x * x + side.y * y + side.z * z + side.w
                     + REACH * (Math.abs(side.x) + Math.abs(side.y) + Math.abs(side.z));
             if (nearest < 0f) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the sun is always stopped before it gets to a section, as in caves and deep ground.
+     *
+     * @param dark true for sections without any daylight
+     */
+    public static boolean buried(long section, LongPredicate dark) {
+        if (!dark.test(section)) return false;
+        // The sun can still reach the outer face of a solid section, from the air beside it.
+        for (Direction side : Direction.values()) {
+            if (!dark.test(SectionPos.offset(section, side))) return false;
         }
         return true;
     }

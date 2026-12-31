@@ -1,11 +1,13 @@
 package dev.metality.mc263.shader;
 
+import net.minecraft.core.SectionPos;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 
 import java.util.Random;
+import java.util.function.LongPredicate;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -70,6 +72,17 @@ class IrisShadowSectionsTest {
             }
         }
         assertTrue(outOfView > 1000, "only " + outOfView + " casters were out of view");
+    }
+
+    @Test
+    void cavesAreLeftOutButTheOuterFaceOfTheGroundIsNot() {
+        LongPredicate darkBelowGround = section -> SectionPos.y(section) < 4;
+        assertTrue(IrisShadowSections.buried(SectionPos.asLong(0, 2, 0), darkBelowGround));
+        assertFalse(IrisShadowSections.buried(SectionPos.asLong(0, 3, 0), darkBelowGround), "flat ground");
+        assertFalse(IrisShadowSections.buried(SectionPos.asLong(0, 4, 0), darkBelowGround), "daylight");
+        LongPredicate darkInsideTheCliff = section -> SectionPos.x(section) < 0;
+        assertFalse(IrisShadowSections.buried(SectionPos.asLong(-1, 2, 0), darkInsideTheCliff), "cliff face");
+        assertTrue(IrisShadowSections.buried(SectionPos.asLong(-2, 2, 0), darkInsideTheCliff));
     }
 
     private static boolean inView(Matrix4f clip, Vector3f point) {

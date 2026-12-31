@@ -21,6 +21,7 @@ import dev.metality.mc263.shader.Mc263ShaderRuntime;
 import dev.metality.mc263.shader.ShadowSectionSource;
 import dev.metality.mc263.world.Mc263ChunkAdapter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderBuffers;
@@ -40,6 +41,9 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fStack;
 import org.joml.Matrix4fc;
@@ -56,6 +60,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.function.LongPredicate;
 
 /**
  * 攔截 Minecraft 26.3 {@link LevelRenderer#render} 返回點，在繪製 HUD 與 Benchmark Readback 前
@@ -178,10 +183,16 @@ public abstract class LevelRendererMixin implements ShadowSectionSource {
         metality$casterChunks = null;
         metality$casterSections.clear();
         if (viewArea == null || !Mc263IrisBridge.aimShadowSections(metality$shadowSections, camera)) return visible;
+        var daylight = Minecraft.getInstance().level.getLightEngine().getLayerListener(LightLayer.SKY);
+        LongPredicate dark = node -> {
+            DataLayer light = daylight.getDataLayerData(SectionPos.of(node));
+            return light != null && light.isEmpty();
+        };
         for (var section : viewArea.getSections()) {
             BlockPos corner = section.getRenderOrigin();
             if (metality$shadowSections.casts((float) (corner.getX() + 8 - camera.pos.x),
-                    (float) (corner.getY() + 8 - camera.pos.y), (float) (corner.getZ() + 8 - camera.pos.z))) {
+                    (float) (corner.getY() + 8 - camera.pos.y), (float) (corner.getZ() + 8 - camera.pos.z))
+                    && !IrisShadowSections.buried(section.getSectionNode(), dark)) {
                 metality$casterSections.add(section);
             }
         }
