@@ -168,7 +168,7 @@ final class MetalityDhRenderer {
                                        IDhApiReadOnlyList<? extends IDhApiTerrainBufferContainer> containers) {
         boolean opaque = pass == EDhApiTerrainRenderPass.OPAQUE || pass == EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO;
         int slot = opaque ? LegacyIrisRuntimePack.SLOT_DH_TERRAIN : LegacyIrisRuntimePack.SLOT_DH_WATER;
-        Vec3 camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
+        Vec3 camera = Mc263IrisBridge.eyePosition();
         long atlas = ATLAS.handle();
         // Water is drawn from both sides, so only solid land can be skipped by direction.
         var view = opaque && !Mc263IrisBridge.farTerrainMoves()

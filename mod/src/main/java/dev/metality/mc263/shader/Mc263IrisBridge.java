@@ -46,6 +46,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
@@ -138,6 +139,7 @@ public final class Mc263IrisBridge {
     private static final Matrix4f SHAD_PROJ_INV = new Matrix4f();
     private static final Matrix4f SHAD_MVP = new Matrix4f();
     private static final Matrix4f GBUF_MVP = new Matrix4f();
+    private static final Matrix4f GAME_MV = new Matrix4f();
     private static final Matrix4f DRAW_MV = new Matrix4f();
     private static final Matrix4f DRAW_MV_INV = new Matrix4f();
     private static final Matrix4f DRAW_MVP = new Matrix4f();
@@ -145,10 +147,7 @@ public final class Mc263IrisBridge {
     private static final Matrix4f SHADOW_DRAW_MV_INV = new Matrix4f();
     private static final Matrix4f SHADOW_DRAW_MVP = new Matrix4f();
     private static final Matrix4f RAW_VIEW_ROT = new Matrix4f();
-    private static final Matrix4f RAW_VIEW_INV = new Matrix4f();
     private static final Matrix4f BOB_MAT = new Matrix4f();
-    private static final Matrix4f BOB_ROT = new Matrix4f();
-    private static final Matrix4f BOB_INV = new Matrix4f();
     private static final com.mojang.blaze3d.vertex.PoseStack SCRATCH_POSE = new com.mojang.blaze3d.vertex.PoseStack();
     private static final Vector3f VEC_A = new Vector3f();
     private static final Vector3f VEC_B = new Vector3f();
@@ -467,13 +466,11 @@ public final class Mc263IrisBridge {
                 gra.metality$bobView(cameraRenderState, SCRATCH_POSE);
             }
             Matrix4f bobMat = BOB_MAT.set(SCRATCH_POSE.last().pose());
-            Vector3f viewEye = BOB_INV.set(bobMat).invert().transformPosition(VEC_A.set(0.0f, 0.0f, 0.0f));
-            Vector3f worldEye = RAW_VIEW_INV.set(rawViewRot).invert().transformDirection(viewEye, VEC_B);
+            Vector3f worldEye = IrisFrameGeometry.eyeOffset(bobMat, rawViewRot, VEC_B);
             eyeOffX = worldEye.x;
             eyeOffY = worldEye.y;
             eyeOffZ = worldEye.z;
-            BOB_ROT.set(bobMat).setTranslation(0.0f, 0.0f, 0.0f);
-            viewRot = GBUF_MV.set(BOB_ROT).mul(rawViewRot);
+            viewRot = IrisFrameGeometry.shaken(bobMat, rawViewRot, true, GBUF_MV);
         }
 
         double curCx = rawCx + eyeOffX;
@@ -896,6 +893,11 @@ public final class Mc263IrisBridge {
         return GBUF_MV;
     }
 
+    /** The eye with view bobbing added, which {@link #dhModelView} turns around. */
+    public static Vec3 eyePosition() {
+        return new Vec3(camX, camY, camZ);
+    }
+
     public static Matrix4fc dhProjection() {
         return DH_PROJ;
     }
@@ -1114,15 +1116,22 @@ public final class Mc263IrisBridge {
             M16_TEX0[IrisUniformLayout.GLINT_STRENGTH_ELEMENT] = glintStrength();
         }
 
+        boolean chunkSection = chunkSectionBuf != null && !chunkSectionBuf.isClosed()
+                && chunkSectionOff + 12L <= chunkSectionBuf.nativeBuffer().sizeBytes();
         if (!hasDynMv) {
-            System.arraycopy(M16_GBUF_MV, 0, M16_DRAW_MV, 0, 16);
+            DRAW_MV.set(GBUF_MV);
+        } else if (handPass) {
+            DRAW_MV.set(M16_DRAW_MV); // the game shakes the hand's own pose
+        } else {
+            // Chunk sections are placed from the shaken eye: below, or for packed terrain in the vertex shader.
+            boolean fromEye = chunkSection || pipeline.packedTerrain();
+            IrisFrameGeometry.shaken(BOB_MAT, GAME_MV.set(M16_DRAW_MV), fromEye, DRAW_MV);
         }
-        DRAW_MV.set(M16_DRAW_MV);
+        DRAW_MV.get(M16_DRAW_MV);
         DRAW_MV_INV.set(DRAW_MV).invert().get(M16_DRAW_MV_INV);
         DRAW_MVP.set(handPass ? HAND_PROJ : GBUF_PROJ).mul(DRAW_MV).get(M16_DRAW_MVP);
 
-        if (chunkSectionBuf != null && !chunkSectionBuf.isClosed()
-                && chunkSectionOff + 12L <= chunkSectionBuf.nativeBuffer().sizeBytes()) {
+        if (chunkSection) {
             MemorySegment seg = chunkSectionBuf.nativeBuffer().cpuSegment();
             int cx = seg.get(ValueLayout.JAVA_INT, chunkSectionOff);
             int cy = seg.get(ValueLayout.JAVA_INT, chunkSectionOff + 4L);
@@ -1244,7 +1253,8 @@ public final class Mc263IrisBridge {
                 && dynamicOffset + 64L <= dynamicTransforms.nativeBuffer().sizeBytes()) {
             MemorySegment.copy(dynamicTransforms.nativeBuffer().cpuSegment(), ValueLayout.JAVA_FLOAT,
                     dynamicOffset, M16_DRAW_MV, 0, 16);
-            SHADOW_DRAW_MV.set(SHAD_MV).mul(GBUF_MV_INV).mul(DRAW_MV.set(M16_DRAW_MV)).get(M16_SHADOW_DRAW_MV);
+            IrisFrameGeometry.shaken(BOB_MAT, GAME_MV.set(M16_DRAW_MV), false, DRAW_MV);
+            SHADOW_DRAW_MV.set(SHAD_MV).mul(GBUF_MV_INV).mul(DRAW_MV).get(M16_SHADOW_DRAW_MV);
             SHADOW_DRAW_MV_INV.set(SHADOW_DRAW_MV).invert().get(M16_SHADOW_DRAW_MV_INV);
             SHADOW_DRAW_MVP.set(SHAD_PROJ).mul(SHADOW_DRAW_MV).get(M16_SHADOW_DRAW_MVP);
             if (AUDIT && irisFrameCounter == 960) LOGGER.info("IRIS shadow caster={}", pName);

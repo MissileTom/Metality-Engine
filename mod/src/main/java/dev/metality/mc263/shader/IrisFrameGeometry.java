@@ -1,6 +1,7 @@
 package dev.metality.mc263.shader;
 
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
 /** Iris 1.12.5 frame conventions for the pinned Unbound profile. */
@@ -36,5 +37,23 @@ final class IrisFrameGeometry {
                 .rotateZ(-lightAngle).rotateX(pathRotation)
                 .translate(snap(x), snap(y), snap(z));
         projection.identity().ortho(-distance, distance, -distance, distance, -100.05f, 156f, false);
+    }
+
+    /** How far view bobbing moves the eye from the camera, in world directions. */
+    static Vector3f eyeOffset(Matrix4fc shake, Matrix4fc view, Vector3f out) {
+        new Matrix4f(shake).invert().transformPosition(out.zero());
+        return new Matrix4f(view).invert().transformDirection(out);
+    }
+
+    /**
+     * View bobbing and the tilt when hurt. Vanilla shakes the projection, but packs light the scene with
+     * an unshaken projection, so like Iris the shake goes into every draw's model view instead.
+     *
+     * @param fromEye the draw's positions already count from the shaken eye, so only the turn is left to add
+     */
+    static Matrix4f shaken(Matrix4fc shake, Matrix4fc modelView, boolean fromEye, Matrix4f out) {
+        out.set(shake);
+        if (fromEye) out.setTranslation(0f, 0f, 0f);
+        return out.mul(modelView);
     }
 }
